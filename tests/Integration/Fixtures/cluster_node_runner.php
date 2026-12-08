@@ -174,4 +174,4 @@ $server->events()->subscribe($bridge);
 
 echo "READY {$nodeId}\n";
 
-$server->serve(new WsServerAdapter($router, $hub));
+$server->serve(new WsServerAdapter(http: $router, router: $router, hub: $hub));

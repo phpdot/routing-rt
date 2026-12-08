@@ -15,7 +15,7 @@ declare(strict_types=1);
  *     $hub      = new Hub(new TableAdapter($registry), $registry);
  *     $router   = new RouterRT($container, $responseFactory, $hub);
  *     $router->ws('/chat/{room}', ChatController::class);
- *     $server->serve(new WsServerAdapter($router, $hub));
+ *     $server->serve(new WsServerAdapter(http: $pipeline, router: $router, hub: $hub));
  *
  * The Hub's outbound frames travel the registry — the canonical seam the
  * server package ships for exactly this — so this class carries no bridge of
@@ -29,9 +29,10 @@ declare(strict_types=1);
  *     liveness clock, and without this a continuously chatty client is
  *     reaped as idle.
  *
- * HTTP requests fall through to the router unchanged, so one handler serves
- * the whole surface: HTTP routes, SSE (the SseHandlerInterface branch), and
- * WebSocket channels.
+ * HTTP requests go to the application's own handler — the middleware pipeline
+ * that ends in the router — never straight to the router: a request that
+ * skipped the pipeline would skip its security headers, error handling,
+ * session and CSRF checks.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -49,7 +50,13 @@ use Psr\Http\Server\RequestHandlerInterface;
 
 final readonly class WsServerAdapter implements WebSocketHandlerInterface, RequestHandlerInterface
 {
+    /**
+     * @param RequestHandlerInterface $http The application's HTTP handler: its whole pipeline, ending in the router
+     * @param RouterRT $router Routes WebSocket opens, frames and closes
+     * @param Hub $hub Owns the sockets
+     */
     public function __construct(
+        private RequestHandlerInterface $http,
         private RouterRT $router,
         private Hub $hub,
     ) {}
@@ -59,7 +66,7 @@ final readonly class WsServerAdapter implements WebSocketHandlerInterface, Reque
      */
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        return $this->router->handle($request);
+        return $this->http->handle($request);
     }
 
     /**

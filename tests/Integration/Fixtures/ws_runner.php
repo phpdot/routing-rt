@@ -107,4 +107,4 @@ $hub = new Hub(new TableAdapter($registry), $registry);
 $router = new RouterRT($container, new ResponseFactory(), $hub);
 $router->ws('/chat/{room}', $chat::class)->middleware($gate::class);
 
-$server->serve(new WsServerAdapter($router, $hub));
+$server->serve(new WsServerAdapter(http: $router, router: $router, hub: $hub));
