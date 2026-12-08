@@ -87,6 +87,7 @@ final readonly class SignedIn implements Door
         }
 
         $socket->identify(new SocketIdentity($user->id, ['workspace_id' => $user->workspaceId]));
+        $socket->tag('session', $sessionId);
         $socket->subscribe('u:' . $user->id);
 
         return null;
