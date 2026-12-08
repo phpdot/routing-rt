@@ -70,7 +70,7 @@ final class RouterRT extends Router implements SseHandlerInterface
      * owned by the worker that accepted it, and all of its open/message/close
      * events dispatch to that same worker (same locality as Hub::$sockets).
      *
-     * @var array<int, array{route: Route, controller: ChannelController, params: array<string, int|string>}>
+     * @var array<int, array{socket: Socket, route: Route, controller: ChannelController, params: array<string, int|string>}>
      */
     private array $wsBindings = [];
 
@@ -128,12 +128,12 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public function dispatchWsOpen(int $fd, ServerRequestInterface $request): bool
     {
-        $this->gate->opening($fd);
+        $open = $this->gate->opening($fd);
 
         try {
             return $this->open($fd, $request);
         } finally {
-            $this->gate->decided($fd);
+            $this->gate->decided($fd, $open);
         }
     }
 
@@ -162,7 +162,11 @@ final class RouterRT extends Router implements SseHandlerInterface
 
         $subscribed = false;
         $subscribe = function () use ($fd, $route, $controller, $socket, $params, &$subscribed): void {
-            $this->wsBindings[$fd] = ['route' => $route, 'controller' => $controller, 'params' => $params];
+            if ($this->hub->socket($fd) !== $socket) {
+                return;
+            }
+
+            $this->wsBindings[$fd] = ['socket' => $socket, 'route' => $route, 'controller' => $controller, 'params' => $params];
             $controller->subscribe($socket, $params);
             $subscribed = true;
         };
@@ -170,7 +174,7 @@ final class RouterRT extends Router implements SseHandlerInterface
         try {
             $this->runMiddleware($route, $socket, 'subscribe', $params, [], null, $subscribe);
         } finally {
-            if (!$subscribed) {
+            if (!$subscribed && ($this->wsBindings[$fd]['socket'] ?? null) === $socket) {
                 unset($this->wsBindings[$fd]);
             }
         }
@@ -196,7 +200,7 @@ final class RouterRT extends Router implements SseHandlerInterface
         $socket = $this->hub->socket($fd);
         $binding = $this->wsBindings[$fd] ?? null;
 
-        if ($socket === null || $binding === null) {
+        if ($socket === null || $binding === null || $binding['socket'] !== $socket) {
             return;
         }
 
@@ -238,7 +242,7 @@ final class RouterRT extends Router implements SseHandlerInterface
         $binding = $this->wsBindings[$fd] ?? null;
         $socket = $this->hub->socket($fd);
 
-        if ($binding !== null && $socket !== null) {
+        if ($binding !== null && $socket !== null && $binding['socket'] === $socket) {
             $binding['controller']->unsubscribe($socket, $binding['params']);
         }
 

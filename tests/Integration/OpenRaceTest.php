@@ -102,6 +102,61 @@ final class OpenRaceTest extends TestCase
     }
 
     #[Test]
+    public function aSocketThatWentAwayWhileTheDoorWasDecidingIsNotBound(): void
+    {
+        $this->container->set(SlowDoor::class, new SlowDoor(admits: true));
+        $opened = null;
+
+        Coroutine\run(function () use (&$opened): void {
+            Coroutine::create(function () use (&$opened): void {
+                $opened = $this->open(1);
+            });
+            Coroutine::create(function (): void {
+                $this->hub->handleClose(1);
+            });
+        });
+
+        self::assertFalse($opened, 'the close gave up waiting and the socket is gone: nothing is left to admit');
+        self::assertSame([], $this->chat->events);
+    }
+
+    #[Test]
+    public function aNewConnectionOnTheSameFdNeverInheritsAnEarlierConnectionsBinding(): void
+    {
+        $this->container->set(SlowDoor::class, new SlowDoor(admits: true));
+
+        Coroutine\run(function (): void {
+            Coroutine::create(fn(): bool => $this->open(1));
+            Coroutine::create(function (): void {
+                $this->hub->handleClose(1);
+                $this->hub->handleOpen(1, new ServerRequest('GET', '/chat/general', ['Host' => 'localhost']));
+            });
+        });
+
+        $this->router->dispatchWsMessage(1, '{"event":"message","data":{"text":"as somebody else"}}');
+
+        self::assertSame([], $this->chat->events, 'the second connection was never admitted by any door');
+    }
+
+    #[Test]
+    public function anEarlierOpensDecisionDoesNotReleaseALaterOpensGate(): void
+    {
+        $gate = new OpenGate(within: 0.05);
+        $waited = 0.0;
+
+        Coroutine\run(static function () use ($gate, &$waited): void {
+            $first = $gate->opening(1);
+            $gate->opening(1);
+            $gate->decided(1, $first);
+            $from = microtime(true);
+            $gate->await(1);
+            $waited = microtime(true) - $from;
+        });
+
+        self::assertGreaterThanOrEqual(0.04, $waited, 'the later open is still undecided');
+    }
+
+    #[Test]
     public function anOpenThatIsNeverDecidedIsNotWaitedForForever(): void
     {
         $gate = new OpenGate(within: 0.05);
@@ -125,8 +180,7 @@ final class OpenRaceTest extends TestCase
         $waited = 1.0;
 
         Coroutine\run(static function () use ($gate, &$waited): void {
-            $gate->opening(1);
-            $gate->decided(1);
+            $gate->decided(1, $gate->opening(1));
             $from = microtime(true);
             $gate->await(1);
             $gate->await(2);

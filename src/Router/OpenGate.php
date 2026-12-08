@@ -33,18 +33,37 @@ final class OpenGate
         private readonly float $within = 10.0,
     ) {}
 
-    public function opening(int $fd): void
+    /**
+     * Marks the fd's open as undecided and returns what decided() must be given back.
+     *
+     * @return Channel<mixed>|null
+     */
+    public function opening(int $fd): Channel|null
     {
-        if (extension_loaded('swoole') && Coroutine::getCid() > 0) {
-            $this->undecided[$fd] = new Channel(1);
+        if (!extension_loaded('swoole') || Coroutine::getCid() <= 0) {
+            return null;
         }
+
+        return $this->undecided[$fd] = new Channel(1);
     }
 
-    public function decided(int $fd): void
+    /**
+     * Releases whatever waited for this open — and only this one: a later open of the same fd
+     * keeps its own gate.
+     *
+     * @param Channel<mixed>|null $open What opening() returned
+     */
+    public function decided(int $fd, Channel|null $open): void
     {
-        $channel = $this->undecided[$fd] ?? null;
-        unset($this->undecided[$fd]);
-        $channel?->close();
+        if ($open === null) {
+            return;
+        }
+
+        if (($this->undecided[$fd] ?? null) === $open) {
+            unset($this->undecided[$fd]);
+        }
+
+        $open->close();
     }
 
     public function await(int $fd): void
