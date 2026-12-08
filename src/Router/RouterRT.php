@@ -56,6 +56,8 @@ use Psr\Http\Server\RequestHandlerInterface;
 final class RouterRT extends Router implements SseHandlerInterface
 {
     private RouteCollection $rtRoutes;
+
+    private OpenGate $gate;
     private MatcherInterface|null $rtMatcher = null;
 
     /**
@@ -86,6 +88,7 @@ final class RouterRT extends Router implements SseHandlerInterface
     ) {
         parent::__construct($container, $responseFactory);
         $this->rtRoutes = new RouteCollection();
+        $this->gate = new OpenGate();
     }
 
     /**
@@ -125,6 +128,17 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public function dispatchWsOpen(int $fd, ServerRequestInterface $request): bool
     {
+        $this->gate->opening($fd);
+
+        try {
+            return $this->open($fd, $request);
+        } finally {
+            $this->gate->decided($fd);
+        }
+    }
+
+    private function open(int $fd, ServerRequestInterface $request): bool
+    {
         $socket = $this->hub->socket($fd);
 
         if ($socket === null) {
@@ -144,23 +158,24 @@ final class RouterRT extends Router implements SseHandlerInterface
         }
 
         $params = $this->normaliseParams($match->getParameters());
-        $this->wsBindings[$fd] = ['route' => $match->getRoute(), 'controller' => $controller, 'params' => $params];
+        $route = $match->getRoute();
 
         $subscribed = false;
-        $subscribe = static function () use ($controller, $socket, $params, &$subscribed): void {
+        $subscribe = function () use ($fd, $route, $controller, $socket, $params, &$subscribed): void {
+            $this->wsBindings[$fd] = ['route' => $route, 'controller' => $controller, 'params' => $params];
             $controller->subscribe($socket, $params);
             $subscribed = true;
         };
 
-        $this->runMiddleware($match->getRoute(), $socket, 'subscribe', $params, [], null, $subscribe);
-
-        if (!$subscribed) {
-            unset($this->wsBindings[$fd]);
-
-            return false;
+        try {
+            $this->runMiddleware($route, $socket, 'subscribe', $params, [], null, $subscribe);
+        } finally {
+            if (!$subscribed) {
+                unset($this->wsBindings[$fd]);
+            }
         }
 
-        return true;
+        return $subscribed;
     }
 
     /**
@@ -176,6 +191,8 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public function dispatchWsMessage(int $fd, string $data): void
     {
+        $this->gate->await($fd);
+
         $socket = $this->hub->socket($fd);
         $binding = $this->wsBindings[$fd] ?? null;
 
@@ -216,6 +233,8 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public function dispatchWsClose(int $fd): void
     {
+        $this->gate->await($fd);
+
         $binding = $this->wsBindings[$fd] ?? null;
         $socket = $this->hub->socket($fd);
 
