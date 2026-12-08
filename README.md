@@ -188,8 +188,9 @@ an HTTP request straight to the router.
 ### Error texts
 
 `translations/en/realtime.php` holds the English text of the router's two errors
-(`realtime.errors.event_unknown`, `realtime.errors.failed`); add the directory to the
-translator's sources.
+(`realtime.errors.event_unknown`, `realtime.errors.failed`). With `phpdot/package` the
+translator reads it by itself; an application replaces a text by defining the same key.
+Without it, add the directory to the translator's sources.
 
 `list()` returns every route (HTTP, WS, SSE); `compile()` compiles them all.
 
