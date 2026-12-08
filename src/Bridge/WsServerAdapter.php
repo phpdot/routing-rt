@@ -82,19 +82,15 @@ final readonly class WsServerAdapter implements WebSocketHandlerInterface, Reque
         Closure $close,
     ): bool {
         $this->hub->handleOpen($fd, $request);
-        $socket = $this->hub->socket($fd);
+        $admitted = false;
 
-        if ($this->router->dispatchWsOpen($fd, $request)) {
-            return true;
+        try {
+            return $admitted = $this->router->dispatchWsOpen($fd, $request);
+        } finally {
+            if (!$admitted) {
+                $close(RouterRT::REFUSED, 'refused');
+            }
         }
-
-        $close(RouterRT::REFUSED, 'refused');
-
-        if ($socket !== null && $this->hub->socket($fd) === $socket) {
-            $this->hub->handleClose($fd);
-        }
-
-        return false;
     }
 
     /**

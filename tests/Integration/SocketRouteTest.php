@@ -29,6 +29,7 @@ use PHPdot\Routing\RouterRT\Tests\Stubs\RecordingTracer;
 use PHPdot\Routing\RouterRT\Tests\Stubs\RefusingDoor;
 use PHPdot\Routing\RouterRT\Tests\Stubs\SignedInDoor;
 use PHPdot\Routing\RouterRT\Tests\Stubs\StubContainer;
+use PHPdot\Routing\RouterRT\Tests\Stubs\ThrowingDoor;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -123,6 +124,49 @@ final class SocketRouteTest extends TestCase
 
         self::assertSame([], $this->posts->messages);
         self::assertSame([], $this->frames(1));
+    }
+
+    #[Test]
+    public function aSocketRefusedByALaterDoorKeepsNothingAnEarlierDoorGaveIt(): void
+    {
+        $this->router->ws('/half', static function (): void {})->door(SignedInDoor::class, RefusingDoor::class);
+
+        self::assertFalse($this->open(1, path: '/half'));
+
+        self::assertSame(1, $this->door->asked, 'the first door admitted it and seated it in a room');
+        self::assertSame([], $this->hub->adapter()->roomsOf(1));
+        self::assertNull($this->hub->socket(1));
+
+        $this->hub->to('u:u7')->emit('private', ['for' => 'u7']);
+        self::assertSame([], $this->frames(1), 'a refused socket hears nothing meant for the room it was briefly in');
+    }
+
+    #[Test]
+    public function aDoorThatThrowsRefusesTheSocketAndLeavesNothingBehind(): void
+    {
+        $this->container->set(ThrowingDoor::class, new ThrowingDoor());
+        $this->router->ws('/broken', static function (): void {})->door(SignedInDoor::class, ThrowingDoor::class);
+
+        self::assertFalse($this->open(1, path: '/broken'));
+
+        self::assertSame([], $this->hub->adapter()->roomsOf(1));
+        self::assertNull($this->hub->socket(1));
+        self::assertSame(['realtime.door_failed', 'realtime.refused'], array_column($this->tracer->logs, 'message'));
+        self::assertSame('door_failed', $this->tracer->logs[1]['context']['reason']);
+    }
+
+    #[Test]
+    public function aMisconfiguredDoorLeavesNothingBehindEither(): void
+    {
+        $this->router->ws('/wrong', static function (): void {})->door(SignedInDoor::class, NotAControllerStub::class);
+
+        try {
+            $this->open(1, path: '/wrong');
+            self::fail('A class that is not a door was accepted.');
+        } catch (RoutingException) {
+            self::assertSame([], $this->hub->adapter()->roomsOf(1));
+            self::assertNull($this->hub->socket(1));
+        }
     }
 
     #[Test]

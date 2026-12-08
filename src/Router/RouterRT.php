@@ -127,8 +127,10 @@ final class RouterRT extends Router implements SseHandlerInterface
 
     /**
      * Decides whether a socket may open: its path must be a socket route and every door of that
-     * route must let it through. An admitted socket is told `ready`; a refused one is logged with
-     * the reason and must be closed with {@see self::REFUSED} by the caller.
+     * route must let it through. An admitted socket is told `ready`. A refused one is logged with
+     * the reason and dropped from the hub — whatever rooms or identity an earlier door gave it go
+     * with it — and must be closed with {@see self::REFUSED} by the caller. A door that throws
+     * refuses.
      *
      * Call Hub::handleOpen($fd, $request) first — the socket must exist.
      *
@@ -140,10 +142,16 @@ final class RouterRT extends Router implements SseHandlerInterface
     public function dispatchWsOpen(int $fd, ServerRequestInterface $request): bool
     {
         $open = $this->gate->opening($fd);
+        $socket = $this->hub->socket($fd);
+        $admitted = false;
 
         try {
-            return $this->open($fd, $request);
+            return $admitted = $this->open($fd, $request);
         } finally {
+            if (!$admitted && $socket !== null && $this->hub->socket($fd) === $socket) {
+                $this->hub->handleClose($fd);
+            }
+
             $this->gate->decided($fd, $open);
         }
     }
@@ -172,7 +180,17 @@ final class RouterRT extends Router implements SseHandlerInterface
                 throw new RoutingException("'{$doorClass}' must implement " . Door::class);
             }
 
-            $reason = $door->refusal($socket, $params);
+            try {
+                $reason = $door->refusal($socket, $params);
+            } catch (Throwable $failure) {
+                $this->tracer()?->channel('app')->error('realtime.door_failed', [
+                    'door' => $doorClass,
+                    'exception' => $failure::class,
+                    'message' => $failure->getMessage(),
+                ]);
+
+                $reason = 'door_failed';
+            }
 
             if ($reason !== null) {
                 return $this->refuse($request, $reason);
