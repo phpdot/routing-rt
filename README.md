@@ -21,6 +21,7 @@ SSE streams through an `SSEWriter`.
 |---|---|
 | PHP | `>= 8.5` |
 | `phpdot/contracts` | `^0.7` |
+| `phpdot/error` | `^0.7` |
 | `phpdot/realtime` | `^0.7` |
 | `phpdot/routing` | `^0.7` |
 | `psr/container` | `^2.0` |
@@ -41,48 +42,151 @@ composer require phpdot/routing-rt
 ## Usage
 
 ```php
+use PHPdot\Routing\RouterRT\Channel\WsRoute;
+use PHPdot\Routing\RouterRT\Door\SameOrigin;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 
-$app = new RouterRT($container, $responseFactory);
+$app = new RouterRT($container, $responseFactory, $hub);
 
 // HTTP — exactly the phpdot/routing API
-$app->get('/chat/{room}', [ChatPageController::class, 'show']);
+$app->get('/posts/{id}', [PostsController::class, 'show']);
 
-// WebSocket
-$app->ws('/chat/{room}', [ChatController::class, 'index']);
+// The socket a page opens, and the events it answers
+$app->ws('/rt', function (WsRoute $rt): void {
+    $rt->on('posts.read', [PostsSocket::class, 'read']);
+    $rt->on('posts.typing', [PostsSocket::class, 'typing'])->noAck();
+    $rt->onClose([PostsSocket::class, 'left']);
+})
+    ->door(SameOrigin::class, SignedIn::class)
+    ->middleware(Throttle::class);
 
 // SSE
 $app->sse('/dashboard/{id:int}', [DashboardController::class, 'stream']);
 ```
 
-Groups, middleware, names, and `where` constraints all work across the three, and the same path can serve
-both HTTP and WebSocket without collision:
+### One socket per page
+
+A page opens **one** socket and uses it for everything: it joins and leaves rooms by sending
+events, not by opening more connections. A socket route is therefore only the door — who may open
+a socket on that path — and the list of events that socket answers.
+
+### Doors
+
+A door decides, once, whether a socket may open. Doors are asked in order; the first that
+answers a reason refuses the socket.
 
 ```php
-$app->ws('/chat/{room}', [ChatController::class, 'index'])
-    ->name('ws.chat')
-    ->middleware(AuthMiddleware::class);
+final readonly class SignedIn implements Door
+{
+    public function refusal(Socket $socket, array $params): string|null
+    {
+        $user = /* read the session from $socket->request() */;
+
+        if ($user === null) {
+            return 'not_signed_in';
+        }
+
+        $socket->identify(new SocketIdentity($user->id, ['workspace_id' => $user->workspaceId]));
+        $socket->subscribe('u:' . $user->id);
+
+        return null;
+    }
+}
 ```
+
+- A door is where the application says **who the socket belongs to** and which rooms it starts
+  in: nothing else runs at open.
+- A refused socket is closed with code **4403** — final, the page must not reconnect — and the
+  reason is logged as `realtime.refused` on the `security` channel with the Origin and the
+  path. The reason is never sent to the client.
+- An admitted socket is sent `ready`.
+- Frames that arrive while the doors are still deciding wait for the decision; nothing is
+  handled for a socket no door has admitted.
+- `Door\SameOrigin` ships with the package: the page's `Origin` must be the router's base URL
+  (`Router::setBaseUrl()`). The `Host` header is never consulted.
+
+### Events
+
+```php
+final readonly class PostsSocket
+{
+    public function read(SocketMessage $message): PostDto|ErrorBag
+    {
+        // $message->event, ->data (any JSON value), ->socket, ->params, ->identity
+    }
+}
+```
+
+The page sends `{"event": "posts.read", "data": …, "ack": 7}`. **What the method returns is the
+answer**, sent as an `ack` frame when the page gave an `ack` id:
+
+| The handler | The page receives |
+|---|---|
+| returns a value | `{"ack": 7, "result": …}` |
+| returns an `ErrorBag` | `{"ack": 7, "errors": […]}` |
+| throws | `{"ack": 7, "errors": [S0001002]}` — logged as `realtime.frame_failed`, its message never sent |
+| is not registered for that event | `{"ack": 7, "errors": [S0001001]}` |
+
+The errors list has the same shape as an HTTP JSON error. `->noAck()` marks a fire-and-forget
+event — typing, activity — that is never answered. `ping` is answered `pong` by the router.
+
+`$message->identity` is what a door recorded with `$socket->identify()`: it lives in the
+worker's memory and is never sent to anyone. Handlers take the user from it, never from a
+session — a socket outlives many requests.
+
+### Message middleware
+
+```php
+final readonly class Throttle implements MessageMiddleware
+{
+    public function process(SocketMessage $message, Closure $next): mixed
+    {
+        return $this->tooFast($message) ? $this->slowDown() : $next($message);
+    }
+}
+```
+
+Runs around every message, in the order given; what it returns is answered in the handler's
+place.
+
+### Closing
+
+`onClose()` handlers receive a `SocketClosed` (socket, params, identity, rooms) **before** the
+socket leaves its rooms. One that throws is logged as `realtime.close_failed` and never keeps
+the socket standing.
+
+### Serving it
+
+```php
+$server->serve(new WsServerAdapter(http: $pipeline, router: $router, hub: $hub));
+```
+
+`http` is the application's whole HTTP pipeline, ending in the router; the adapter never sends
+an HTTP request straight to the router.
+
+### Error texts
+
+`translations/en/realtime.php` holds the English text of the router's two errors
+(`realtime.errors.event_unknown`, `realtime.errors.failed`); add the directory to the
+translator's sources.
 
 `list()` returns every route (HTTP, WS, SSE); `compile()` compiles them all.
 
 ## Architecture
 
-`RouterRT` extends the HTTP `Router`, so HTTP dispatch is unchanged. `ws()` registers a `WsRoute` whose
-frames are dispatched through the phpdot/realtime `Hub` (with `Ack` for request/response over the socket);
-`sse()` registers a handler that streams through an `SSEWriter`. Because it *is* a `Router`, one binding
-can make `RouterRT` the application's router everywhere.
+`RouterRT` extends the HTTP `Router`, so HTTP dispatch is unchanged, and one binding can make it
+the application's router everywhere.
 
 ```mermaid
 graph TD
-    ROUTER["phpdot/routing Router<br/><br/>HTTP: get / post / group / middleware"]
-    RT["RouterRT extends Router<br/><br/>adds ws() and sse()"]
-    WS["WsRoute → phpdot/realtime Hub<br/><br/>WebSocket channels, Ack req/response"]
-    SSE["SSEController → SSEWriter<br/><br/>Server-Sent Events stream"]
-
-    ROUTER --> RT
-    RT --> WS
-    RT --> SSE
+    OPEN["Socket opens on /rt"] --> DOORS["Doors, in order<br/><br/>SameOrigin · SignedIn"]
+    DOORS -->|"a reason"| REFUSED["close 4403 + security log"]
+    DOORS -->|"all pass"| READY["ready"]
+    READY --> FRAME["{event, data, ack}"]
+    FRAME --> MW["Message middleware"]
+    MW --> HANDLER["The method registered for the event"]
+    HANDLER --> ACK["ack: result or errors"]
+    CLOSE["Socket closes"] --> ONCLOSE["onClose handlers"] --> HUB["Hub drops it from its rooms"]
 ```
 
 ## Testing

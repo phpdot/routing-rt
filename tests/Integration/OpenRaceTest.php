@@ -17,10 +17,11 @@ use PHPdot\Http\Factory\ResponseFactory;
 use PHPdot\Http\Message\ServerRequest;
 use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
+use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Router\OpenGate;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
-use PHPdot\Routing\RouterRT\Tests\Stubs\ChatControllerStub;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
+use PHPdot\Routing\RouterRT\Tests\Stubs\PostsSocket;
 use PHPdot\Routing\RouterRT\Tests\Stubs\SlowDoor;
 use PHPdot\Routing\RouterRT\Tests\Stubs\StubContainer;
 use PHPUnit\Framework\Attributes\Test;
@@ -33,7 +34,7 @@ final class OpenRaceTest extends TestCase
 
     private Hub $hub;
 
-    private ChatControllerStub $chat;
+    private PostsSocket $chat;
 
     private StubContainer $container;
 
@@ -43,9 +44,12 @@ final class OpenRaceTest extends TestCase
         $this->container = new StubContainer();
         $this->hub = new Hub(new TableAdapter($sender), $sender);
         $this->router = new RouterRT($this->container, new ResponseFactory(), $this->hub);
-        $this->chat = new ChatControllerStub();
-        $this->container->set(ChatControllerStub::class, $this->chat);
-        $this->router->ws('/chat/{room}', ChatControllerStub::class)->middleware(SlowDoor::class);
+        $this->chat = new PostsSocket();
+        $this->container->set(PostsSocket::class, $this->chat);
+        $this->router->ws('/chat/{room}', static function (WsRoute $rt): void {
+            $rt->on('message', [PostsSocket::class, 'read']);
+            $rt->onClose([PostsSocket::class, 'left']);
+        })->door(SlowDoor::class);
     }
 
     #[Test]
@@ -64,7 +68,7 @@ final class OpenRaceTest extends TestCase
         });
 
         self::assertFalse($opened);
-        self::assertSame([], $this->chat->events);
+        self::assertSame([], $this->chat->order);
     }
 
     #[Test]
@@ -79,7 +83,7 @@ final class OpenRaceTest extends TestCase
             });
         });
 
-        self::assertSame(['subscribe:general', 'message:hi'], $this->chat->events);
+        self::assertSame(['read'], $this->chat->order);
     }
 
     #[Test]
@@ -94,11 +98,11 @@ final class OpenRaceTest extends TestCase
             });
         });
 
-        self::assertSame(['subscribe:general', 'unsubscribe:general'], $this->chat->events);
+        self::assertSame(['left'], $this->chat->order);
         self::assertNull($this->hub->socket(1));
 
         $this->router->dispatchWsMessage(1, '{"event":"message","data":{"text":"late"}}');
-        self::assertSame(['subscribe:general', 'unsubscribe:general'], $this->chat->events);
+        self::assertSame(['left'], $this->chat->order);
     }
 
     #[Test]
@@ -117,7 +121,7 @@ final class OpenRaceTest extends TestCase
         });
 
         self::assertFalse($opened, 'the close gave up waiting and the socket is gone: nothing is left to admit');
-        self::assertSame([], $this->chat->events);
+        self::assertSame([], $this->chat->order);
     }
 
     #[Test]
@@ -135,7 +139,7 @@ final class OpenRaceTest extends TestCase
 
         $this->router->dispatchWsMessage(1, '{"event":"message","data":{"text":"as somebody else"}}');
 
-        self::assertSame([], $this->chat->events, 'the second connection was never admitted by any door');
+        self::assertSame([], $this->chat->order, 'the second connection was never admitted by any door');
     }
 
     #[Test]
@@ -194,7 +198,9 @@ final class OpenRaceTest extends TestCase
     public function outsideACoroutineNothingWaits(): void
     {
         $router = new RouterRT($this->container, new ResponseFactory(), $this->hub);
-        $router->ws('/chat/{room}', ChatControllerStub::class);
+        $router->ws('/chat/{room}', static function (WsRoute $rt): void {
+            $rt->on('message', [PostsSocket::class, 'read']);
+        });
 
         $request = new ServerRequest('GET', '/chat/general', ['Host' => 'localhost']);
         $this->hub->handleOpen(2, $request);
@@ -202,7 +208,7 @@ final class OpenRaceTest extends TestCase
         self::assertTrue($router->dispatchWsOpen(2, $request));
         $router->dispatchWsMessage(2, '{"event":"message","data":{"text":"hi"}}');
 
-        self::assertSame(['subscribe:general', 'message:hi'], $this->chat->events);
+        self::assertSame(['read'], $this->chat->order);
     }
 
     private function open(int $fd): bool

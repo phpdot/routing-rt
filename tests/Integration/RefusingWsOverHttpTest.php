@@ -29,6 +29,8 @@ final class RefusingWsOverHttpTest extends WsHarness
         [$firstByte, $payload] = $this->readFrame($socket);
 
         self::assertSame(0x88, $firstByte, 'the answer is a close frame, never a message');
+        self::assertSame(4403, unpack('n', substr($payload, 0, 2))[1] ?? null, 'the refusal is final: the page must not reconnect');
+        self::assertSame('refused', substr($payload, 2));
         self::assertNotSame('echo', json_decode($payload, true)['event'] ?? null);
     }
 

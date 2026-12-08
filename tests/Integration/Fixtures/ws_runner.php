@@ -13,7 +13,7 @@ declare(strict_types=1);
  *   - handleWsMessage calls Hub::touch() (RouterRT never refreshes the Hub's
  *     liveness clock; without this, a chatty client is reaped as idle).
  *
- * One channel route behind one WebSocketMiddleware; the scenario argument says
+ * One socket route behind one door; the scenario argument says
  * whether the middleware proceeds or refuses. Launched as a separate process
  * by the WsHarness tests; argv is port, scenario.
  */
@@ -23,9 +23,9 @@ use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
 use PHPdot\Routing\RouterRT\Bridge\WsServerAdapter;
-use PHPdot\Routing\RouterRT\Channel\Ack;
-use PHPdot\Routing\RouterRT\Contract\ChannelController;
-use PHPdot\Routing\RouterRT\Contract\WebSocketMiddleware;
+use PHPdot\Routing\RouterRT\Channel\SocketMessage;
+use PHPdot\Routing\RouterRT\Channel\WsRoute;
+use PHPdot\Routing\RouterRT\Contract\Door;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 use PHPdot\Server\Config\HttpServerConfig;
 use PHPdot\Server\Config\ServerConfig;
@@ -62,29 +62,22 @@ $container = new class implements Psr\Container\ContainerInterface {
     }
 };
 
-$gate = new class ($refuses) implements WebSocketMiddleware {
+$gate = new class ($refuses) implements Door {
     public function __construct(private readonly bool $refuses) {}
 
-    public function process(Socket $socket, string $event, array $params, array $data, Ack|null $ack, Closure $next): void
+    public function refusal(Socket $socket, array $params): string|null
     {
-        if ($this->refuses) {
-            return;
-        }
-
-        $next();
+        return $this->refuses ? 'refused_by_the_fixture' : null;
     }
 };
 
-$chat = new class implements ChannelController {
-    public function subscribe(Socket $socket, array $params): void {}
-
-    public function unsubscribe(Socket $socket, array $params): void {}
-
-    public function onMessage(Socket $socket, array $params, array $payload, Ack|null $ack): void
+$chat = new class {
+    public function message(SocketMessage $message): array
     {
-        $socket->emit('echo', ['room' => $params['room'] ?? '', 'text' => $payload['text'] ?? '']);
+        $data = is_array($message->data) ? $message->data : [];
+        $message->socket->emit('echo', ['room' => $message->params['room'] ?? '', 'text' => $data['text'] ?? '']);
 
-        $ack?->resolve(['ok' => true]);
+        return ['ok' => true];
     }
 };
 
@@ -105,6 +98,8 @@ $registry = new ConnectionRegistry($server);
 $hub = new Hub(new TableAdapter($registry), $registry);
 
 $router = new RouterRT($container, new ResponseFactory(), $hub);
-$router->ws('/chat/{room}', $chat::class)->middleware($gate::class);
+$router->ws('/chat/{room}', static function (WsRoute $rt) use ($chat): void {
+    $rt->on('message', [$chat::class, 'message']);
+})->door($gate::class);
 
 $server->serve(new WsServerAdapter(http: $router, router: $router, hub: $hub));

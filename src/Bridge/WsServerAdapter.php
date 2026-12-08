@@ -14,7 +14,7 @@ declare(strict_types=1);
  *     $registry = new ConnectionRegistry($server);
  *     $hub      = new Hub(new TableAdapter($registry), $registry);
  *     $router   = new RouterRT($container, $responseFactory, $hub);
- *     $router->ws('/chat/{room}', ChatController::class);
+ *     $router->ws('/rt', fn (WsRoute $rt) => $rt->on('posts.read', [PostsSocket::class, 'read']));
  *     $server->serve(new WsServerAdapter(http: $pipeline, router: $router, hub: $hub));
  *
  * The Hub's outbound frames travel the registry — the canonical seam the
@@ -24,7 +24,9 @@ declare(strict_types=1);
  *   - OPEN calls Hub::handleOpen() BEFORE dispatchWsOpen(): the dispatch
  *     refuses an fd the Hub has no Socket for, so the Socket is created
  *     first (the asymmetric handshake — close mirrors it by letting
- *     dispatchWsClose clean the Hub up itself).
+ *     dispatchWsClose clean the Hub up itself). A refused socket is closed
+ *     with 4403 — final, the page must not reconnect — and dropped from
+ *     the Hub.
  *   - MESSAGE calls Hub::touch(): RouterRT never refreshes the Hub's
  *     liveness clock, and without this a continuously chatty client is
  *     reaped as idle.
@@ -80,8 +82,19 @@ final readonly class WsServerAdapter implements WebSocketHandlerInterface, Reque
         Closure $close,
     ): bool {
         $this->hub->handleOpen($fd, $request);
+        $socket = $this->hub->socket($fd);
 
-        return $this->router->dispatchWsOpen($fd, $request);
+        if ($this->router->dispatchWsOpen($fd, $request)) {
+            return true;
+        }
+
+        $close(RouterRT::REFUSED, 'refused');
+
+        if ($socket !== null && $this->hub->socket($fd) === $socket) {
+            $this->hub->handleClose($fd);
+        }
+
+        return false;
     }
 
     /**

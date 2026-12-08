@@ -28,8 +28,9 @@ use PHPdot\Realtime\Socket;
 use PHPdot\Redis\Config\RedisConfig;
 use PHPdot\Redis\RedisConnection;
 use PHPdot\Routing\RouterRT\Bridge\WsServerAdapter;
-use PHPdot\Routing\RouterRT\Channel\Ack;
-use PHPdot\Routing\RouterRT\Contract\ChannelController;
+use PHPdot\Routing\RouterRT\Channel\SocketMessage;
+use PHPdot\Routing\RouterRT\Channel\WsRoute;
+use PHPdot\Routing\RouterRT\Contract\Door;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 use PHPdot\Server\Config\HttpServerConfig;
 use PHPdot\Server\Config\ServerConfig;
@@ -100,25 +101,26 @@ $maintenance = new ClusterMaintenance(
     reapLockTtlSeconds: 3,
 );
 
-$chat = new class implements ChannelController {
+$chat = new class implements Door {
     public static Hub $hub;
 
-    public function subscribe(Socket $socket, array $params): void
+    public function refusal(Socket $socket, array $params): string|null
     {
         $socket->join('lobby');
+
+        return null;
     }
 
-    public function unsubscribe(Socket $socket, array $params): void {}
-
-    public function onMessage(Socket $socket, array $params, array $payload, Ack|null $ack): void
+    public function message(SocketMessage $message): array
     {
         /*
          * To the ROOM, not the socket: the whole point is the other node's
          * subscriber receiving this and pushing to ITS connection.
          */
-        self::$hub->to('lobby')->emit('said', ['text' => $payload['text'] ?? '']);
+        $data = is_array($message->data) ? $message->data : [];
+        self::$hub->to('lobby')->emit('said', ['text' => $data['text'] ?? '']);
 
-        $ack?->resolve(['ok' => true]);
+        return ['ok' => true];
     }
 };
 
@@ -149,7 +151,9 @@ $container->services[MaintenanceTick::class] = $maintenanceTick;
 $container->services[MaintenanceHalt::class] = new MaintenanceHalt($maintenanceTick);
 
 $router = new RouterRT($container, new ResponseFactory(), $hub);
-$router->ws('/room/{name}', $chat::class);
+$router->ws('/room/{name}', static function (WsRoute $rt) use ($chat): void {
+    $rt->on('message', [$chat::class, 'message']);
+})->door($chat::class);
 
 /*
  * The #[ServerListener] classes dispatch through the ListenerBridge — events()

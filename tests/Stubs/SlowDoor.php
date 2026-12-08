@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 /**
- * An open-time middleware that yields before deciding, as one that reads a database does.
+ * A door that yields before deciding, as one that reads a database does.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -11,25 +11,21 @@ declare(strict_types=1);
 
 namespace PHPdot\Routing\RouterRT\Tests\Stubs;
 
-use Closure;
 use PHPdot\Realtime\Socket;
-use PHPdot\Routing\RouterRT\Channel\Ack;
-use PHPdot\Routing\RouterRT\Contract\WebSocketMiddleware;
+use PHPdot\Routing\RouterRT\Contract\Door;
 use Swoole\Coroutine;
 
-final class SlowDoor implements WebSocketMiddleware
+final class SlowDoor implements Door
 {
     public function __construct(
         private readonly bool $admits,
         private readonly float $seconds = 0.05,
     ) {}
 
-    public function process(Socket $socket, string $event, array $params, array $data, Ack|null $ack, Closure $next): void
+    public function refusal(Socket $socket, array $params): string|null
     {
         Coroutine::sleep($this->seconds);
 
-        if ($this->admits) {
-            $next();
-        }
+        return $this->admits ? null : 'decided_slowly';
     }
 }

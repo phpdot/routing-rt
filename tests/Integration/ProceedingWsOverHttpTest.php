@@ -19,6 +19,9 @@ final class ProceedingWsOverHttpTest extends WsHarness
     {
         $socket = $this->openWebSocket($this->portNumber(), '/chat/general');
 
+        $ready = json_decode($this->readTextFrame($socket), true, 8);
+        self::assertSame('ready', $ready['event'], 'an admitted socket is told it is ready');
+
         fwrite($socket, $this->encodeMaskedTextFrame('{"event":"message","data":{"text":"hi"},"ack":7}'));
 
         $echo = json_decode($this->readTextFrame($socket), true, 8);

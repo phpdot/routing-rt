@@ -3,10 +3,8 @@
 declare(strict_types=1);
 
 /**
- * WsRoute — a registered WebSocket channel route. Wraps the underlying routing
- * Route (which does the path-pattern matching + params + where) and holds the
- * WebSocket middleware separately, since the routing Route only accepts PSR-15
- * middleware. Returned by RouterRT::ws('/chat/{room}', …).
+ * One socket route: the path a page opens its socket on, the doors that decide who may open
+ * it, the events it answers, and the middleware around each of them.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -14,28 +12,96 @@ declare(strict_types=1);
 
 namespace PHPdot\Routing\RouterRT\Channel;
 
+use PHPdot\Routing\Exception\RoutingException;
 use PHPdot\Routing\Route\Route;
+use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\MessageMiddleware;
 
 final class WsRoute
 {
+    private const array RESERVED = ['ping', 'pong', 'ready', 'ack'];
+
     /**
-     * @var list<class-string> WebSocketMiddleware classes, run before the controller.
+     * @var list<class-string<Door>>
+     */
+    private array $doors = [];
+
+    /**
+     * @var list<class-string<MessageMiddleware>>
      */
     private array $middlewares = [];
 
     /**
-     * __construct.
-     *
-     * @param Route $route
+     * @var array<string, WsEvent>
      */
+    private array $events = [];
+
+    /**
+     * @var list<array{class-string, string}>
+     */
+    private array $closing = [];
+
     public function __construct(
         private readonly Route $route,
     ) {}
 
     /**
-     * Add WebSocket middleware (runs before the controller method).
+     * Registers the method that answers an event. What it returns is what the page is answered with.
      *
-     * @param class-string ...$middlewares Classes implementing WebSocketMiddleware.
+     * @param string $event The event's name, such as posts.read
+     * @param array{class-string, string} $handler Class and method; the method receives a SocketMessage
+     *
+     * @throws RoutingException When the name is reserved or already registered on this route
+     *
+     * @return WsEvent
+     */
+    public function on(string $event, array $handler): WsEvent
+    {
+        if ($event === '' || in_array($event, self::RESERVED, true)) {
+            throw new RoutingException("'{$event}' cannot be registered as a socket event: the name is reserved.");
+        }
+
+        if (isset($this->events[$event])) {
+            throw new RoutingException("Socket event '{$event}' is registered twice on '{$this->route->getPattern()}'.");
+        }
+
+        return $this->events[$event] = new WsEvent($event, $handler[0], $handler[1]);
+    }
+
+    /**
+     * Registers a method told when a socket of this route closes, while it is still in its rooms.
+     *
+     * @param array{class-string, string} $handler Class and method; the method receives a SocketClosed
+     *
+     * @return self
+     */
+    public function onClose(array $handler): self
+    {
+        $this->closing[] = $handler;
+
+        return $this;
+    }
+
+    /**
+     * Adds doors: each decides, once and in this order, whether a socket may open.
+     *
+     * @param class-string<Door> ...$doors
+     *
+     * @return self
+     */
+    public function door(string ...$doors): self
+    {
+        foreach ($doors as $door) {
+            $this->doors[] = $door;
+        }
+
+        return $this;
+    }
+
+    /**
+     * Adds middleware that runs around every message, in this order.
+     *
+     * @param class-string<MessageMiddleware> ...$middlewares
      *
      * @return self
      */
@@ -49,27 +115,20 @@ final class WsRoute
     }
 
     /**
-     * Constrain a route param (delegates to the underlying route).
+     * Constrains a route parameter to one of the router's named types, such as alpha or uuid.
      *
-     * @param string $key
-     * @param string $pattern
+     * @param string $key The parameter's name
+     * @param string $type The type's name
      *
-     * @return WsRoute
+     * @return self
      */
-    public function where(string $key, string $pattern): self
+    public function where(string $key, string $type): self
     {
-        $this->route->where($key, $pattern);
+        $this->route->where($key, $type);
 
         return $this;
     }
 
-    /**
-     * Name the route (delegates to the underlying route).
-     *
-     * @param string $name
-     *
-     * @return WsRoute
-     */
     public function name(string $name): self
     {
         $this->route->name($name);
@@ -77,10 +136,37 @@ final class WsRoute
         return $this;
     }
 
+    public function event(string $name): WsEvent|null
+    {
+        return $this->events[$name] ?? null;
+    }
+
     /**
-     * The WebSocket middleware stack registered for this route.
-     *
-     * @return list<class-string>
+     * @return array<string, WsEvent>
+     */
+    public function getEvents(): array
+    {
+        return $this->events;
+    }
+
+    /**
+     * @return list<array{class-string, string}>
+     */
+    public function getCloseHandlers(): array
+    {
+        return $this->closing;
+    }
+
+    /**
+     * @return list<class-string<Door>>
+     */
+    public function getDoors(): array
+    {
+        return $this->doors;
+    }
+
+    /**
+     * @return list<class-string<MessageMiddleware>>
      */
     public function getMiddlewares(): array
     {
@@ -88,8 +174,6 @@ final class WsRoute
     }
 
     /**
-     * The route parameter constraints (where clauses) for this route.
-     *
      * @return array<string, string>
      */
     public function getWhere(): array

@@ -3,20 +3,17 @@
 declare(strict_types=1);
 
 /**
- * RouterRT — extends the HTTP Router with real-time routing. WebSocket CHANNELS
- * and SSE are registered as PATH-pattern routes (ws('/chat/{room}', ...),
- * sse('/feed', ...)) matched by the SAME trie as HTTP — named params, where(),
- * middleware. A WebSocket's middleware is the WebSocketMiddleware contract run
- * once at open; an SSE route takes the app's own PSR-15 middlewares
- * (`sse('/feed', ...)->middleware(Auth::class)`), run around the stream — a
- * refusing middleware stops the stream before it starts and the request falls
- * through to the normal HTTP pipeline. A WebSocket's CONNECTION URL is its
- * channel: dispatchWsOpen matches
- * the request path, binds the resolved channel to the fd, runs middleware ONCE
- * (per-connection, like HTTP), then subscribes; dispatchWsMessage dispatches
- * {event, data} frames to that bound controller (the channel is NOT in the
- * payload — event 'message' → onMessage); dispatchWsClose unsubscribes. The Hub
- * provides rooms/presence/broadcast beneath.
+ * RouterRT — the HTTP Router with real-time routes beside it, matched by the same trie: named
+ * parameters, where(), names.
+ *
+ * A socket route (`ws('/rt', ...)`) is the path a page opens its one socket on. Doors decide,
+ * once, who may open it; the events the socket answers are registered like HTTP routes and each
+ * goes to its own method, whose return value is the answer; message middleware runs around
+ * every message. Rooms, presence and broadcasting are the Hub's, beneath.
+ *
+ * An SSE route (`sse('/feed', ...)`) takes the app's own PSR-15 middlewares, run around the
+ * stream — a refusing middleware stops the stream before it starts and the request falls
+ * through to the normal HTTP pipeline.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -25,8 +22,13 @@ declare(strict_types=1);
 namespace PHPdot\Routing\RouterRT\Router;
 
 use Closure;
+use JsonException;
 use PHPdot\Container\Attribute\Singleton;
+use PHPdot\Contracts\Logs\TracerInterface;
+use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Contracts\Server\SseHandlerInterface;
+use PHPdot\Error\ErrorBag;
+use PHPdot\Error\ErrorBagFactory;
 use PHPdot\Realtime\Event;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
@@ -38,11 +40,14 @@ use PHPdot\Routing\Matcher\TrieMatcher;
 use PHPdot\Routing\Route\Route;
 use PHPdot\Routing\Route\RouteCollection;
 use PHPdot\Routing\Router;
-use PHPdot\Routing\RouterRT\Channel\Ack;
+use PHPdot\Routing\RouterRT\Channel\SocketClosed;
+use PHPdot\Routing\RouterRT\Channel\SocketMessage;
+use PHPdot\Routing\RouterRT\Channel\WsEvent;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
-use PHPdot\Routing\RouterRT\Contract\ChannelController;
+use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\MessageMiddleware;
 use PHPdot\Routing\RouterRT\Contract\SSEController;
-use PHPdot\Routing\RouterRT\Contract\WebSocketMiddleware;
+use PHPdot\Routing\RouterRT\Error\RealtimeErrors;
 use PHPdot\Routing\RouterRT\Transport\SSEWriter;
 use PHPdot\Routing\Utils\Path;
 use Psr\Container\ContainerInterface;
@@ -51,26 +56,32 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
+use Throwable;
 
 #[Singleton]
 final class RouterRT extends Router implements SseHandlerInterface
 {
+    /**
+     * The close code of a refused socket. It is final: the page must not reconnect.
+     */
+    public const int REFUSED = 4403;
+
     private RouteCollection $rtRoutes;
 
     private OpenGate $gate;
     private MatcherInterface|null $rtMatcher = null;
 
     /**
-     * @var array<string, WsRoute> WS route pattern → wrapper (holds WS middleware).
+     * @var array<string, WsRoute> Socket route pattern → its doors, events and middleware
      */
     private array $wsRoutes = [];
 
     /**
-     * fd → the channel bound to that connection at open. Per-worker: a WS fd is
+     * fd → the socket route an admitted connection belongs to. Per-worker: a WS fd is
      * owned by the worker that accepted it, and all of its open/message/close
      * events dispatch to that same worker (same locality as Hub::$sockets).
      *
-     * @var array<int, array{socket: Socket, route: Route, controller: ChannelController, params: array<string, int|string>}>
+     * @var array<int, array{socket: Socket, route: WsRoute, params: array<string, int|string>}>
      */
     private array $wsBindings = [];
 
@@ -92,39 +103,39 @@ final class RouterRT extends Router implements SseHandlerInterface
     }
 
     /**
-     * Register a WebSocket channel route — a PATH pattern matched against the
-     * WebSocket CONNECTION URL (ws://host/chat/general → '/chat/{room}'), exactly
-     * like an HTTP/SSE route. Supports named params, where(), name(), and
-     * middleware() (WebSocketMiddleware, run once at open):
+     * Registers a socket route: the path pages open their socket on. The closure registers the
+     * events the socket answers; doors and message middleware are added on what is returned.
      *
-     *   $router->ws('/chat/{room}', ChatController::class)->middleware(Auth::class);
-     *   $router->ws('/prices/{symbols}', StockController::class);
+     *     $router->ws('/rt', function (WsRoute $rt): void {
+     *         $rt->on('posts.read', [PostsSocket::class, 'read']);
+     *     })->door(SameOrigin::class, SignedIn::class);
      *
-     * @param string $pattern Channel path pattern (e.g. '/chat/{room}').
-     * @param class-string $controller Class implementing ChannelController.
+     * @param string $pattern The path, with route parameters like any other route
+     * @param Closure(WsRoute): void $events Registers the route's events
      *
      * @return WsRoute
      */
-    public function ws(string $pattern, string $controller): WsRoute
+    public function ws(string $pattern, Closure $events): WsRoute
     {
-        $route = $this->addRtRoute('WS', $pattern, $controller);
+        $route = $this->addRtRoute('WS', $pattern, $events);
         $wsRoute = new WsRoute($route);
+        $events($wsRoute);
         $this->wsRoutes[$route->getPattern()] = $wsRoute;
 
         return $wsRoute;
     }
 
     /**
-     * WebSocket OPEN — the connection URL IS the channel. Match the request path
-     * against the WS routes (named params), bind the resolved channel to this fd,
-     * run the route middleware, then subscribe. Returns false if no channel matches
-     * or a middleware rejects (never calls next()) — the transport then disconnects
-     * the fd. This is the per-connection auth gate: a rejected open is a closed socket.
+     * Decides whether a socket may open: its path must be a socket route and every door of that
+     * route must let it through. An admitted socket is told `ready`; a refused one is logged with
+     * the reason and must be closed with {@see self::REFUSED} by the caller.
+     *
+     * Call Hub::handleOpen($fd, $request) first — the socket must exist.
      *
      * @param int $fd
-     * @param ServerRequestInterface $request
+     * @param ServerRequestInterface $request The upgrade request
      *
-     * @return bool
+     * @return bool Whether the socket was admitted
      */
     public function dispatchWsOpen(int $fd, ServerRequestInterface $request): bool
     {
@@ -146,50 +157,60 @@ final class RouterRT extends Router implements SseHandlerInterface
         }
 
         $match = $this->matchChannel($request->getUri()->getPath());
+        $route = $match === null ? null : ($this->wsRoutes[$match->getRoute()->getPattern()] ?? null);
 
-        if ($match === null) {
-            return false;
-        }
-
-        $controller = $this->container->get($this->resolveHandlerClass($match->getRoute()->getHandler()));
-
-        if (!$controller instanceof ChannelController) {
-            return false;
+        if ($match === null || $route === null) {
+            return $this->refuse($request, 'not_the_socket_path');
         }
 
         $params = $this->normaliseParams($match->getParameters());
-        $route = $match->getRoute();
 
-        $subscribed = false;
-        $subscribe = function () use ($fd, $route, $controller, $socket, $params, &$subscribed): void {
-            if ($this->hub->socket($fd) !== $socket) {
-                return;
+        foreach ($route->getDoors() as $doorClass) {
+            $door = $this->container->get($doorClass);
+
+            if (!$door instanceof Door) {
+                throw new RoutingException("'{$doorClass}' must implement " . Door::class);
             }
 
-            $this->wsBindings[$fd] = ['socket' => $socket, 'route' => $route, 'controller' => $controller, 'params' => $params];
-            $controller->subscribe($socket, $params);
-            $subscribed = true;
-        };
+            $reason = $door->refusal($socket, $params);
 
-        try {
-            $this->runMiddleware($route, $socket, 'subscribe', $params, [], null, $subscribe);
-        } finally {
-            if (!$subscribed && ($this->wsBindings[$fd]['socket'] ?? null) === $socket) {
-                unset($this->wsBindings[$fd]);
+            if ($reason !== null) {
+                return $this->refuse($request, $reason);
             }
         }
 
-        return $subscribed;
+        if ($this->hub->socket($fd) !== $socket) {
+            return false;
+        }
+
+        $this->wsBindings[$fd] = ['socket' => $socket, 'route' => $route, 'params' => $params];
+        $socket->emit('ready');
+
+        return true;
+    }
+
+    private function refuse(ServerRequestInterface $request, string $reason): bool
+    {
+        $this->tracer()?->channel('security')->notice('realtime.refused', [
+            'reason' => $reason,
+            'origin' => $request->getHeaderLine('Origin'),
+            'path' => $request->getUri()->getPath(),
+        ]);
+
+        return false;
     }
 
     /**
-     * WebSocket MESSAGE — dispatch a {event, data, ack} frame to the fd's BOUND
-     * channel controller (event 'message' → onMessage, 'order.create' → onOrderCreate).
-     * The channel is NOT in the payload; it was fixed at open. subscribe/unsubscribe
-     * are lifecycle (open/close) and 'ack' is a client reply — all reserved/ignored.
+     * Handles one frame a page sent: `ping` is answered `pong`; anything else goes to the method
+     * registered for its event on the socket's route, through the route's message middleware.
      *
-     * @param string $data
+     * When the frame carries an `ack` id the page is always answered, in an `ack` frame:
+     * `{ack, result}` with what the handler returned, `{ack, errors}` when it returned an
+     * ErrorBag, when nothing is registered for the event, or when the handler threw. An event
+     * marked noAck() is never answered.
+     *
      * @param int $fd
+     * @param string $data The raw text frame
      *
      * @return void
      */
@@ -210,26 +231,48 @@ final class RouterRT extends Router implements SseHandlerInterface
             return;
         }
 
-        $event = $decoded['event'];
+        if ($decoded['event'] === 'ping') {
+            $socket->emit('pong');
 
-        if ($event === 'subscribe' || $event === 'unsubscribe' || $event === 'ack') {
             return;
         }
 
-        $payload = is_array($decoded['data']) ? $decoded['data'] : [];
-        $ack = $decoded['ack'] !== null ? new Ack($decoded['ack'], $socket) : null;
+        $route = $binding['route'];
+        $event = $route->event($decoded['event']);
+        $ack = $decoded['ack'];
 
-        $handler = $this->resolveEventHandler($binding['controller'], $event, $socket, $binding['params'], $payload, $ack);
+        if ($event === null) {
+            $this->answer($socket, $ack, ['errors' => $this->errors(RealtimeErrors::EVENT_UNKNOWN)]);
 
-        if ($handler !== null) {
-            $handler();
+            return;
+        }
+
+        $answers = $event->answers() ? $ack : null;
+
+        try {
+            $result = $this->throughMiddleware($route, $event, new SocketMessage(
+                event: $event->name,
+                data: $decoded['data'],
+                socket: $socket,
+                params: $binding['params'],
+                identity: $socket->identity() ?? new SocketIdentity(''),
+            ));
+
+            $this->answer($socket, $answers, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);
+        } catch (Throwable $failure) {
+            $this->tracer()?->channel('app')->error('realtime.frame_failed', [
+                'event' => $event->name,
+                'exception' => $failure::class,
+                'message' => $failure->getMessage(),
+            ]);
+
+            $this->answer($socket, $answers, ['errors' => $this->errors(RealtimeErrors::FAILED)]);
         }
     }
 
     /**
-     * WebSocket CLOSE — unsubscribe the fd's bound controller (leaving rooms →
-     * presence:left), then hand off to the Hub for connection cleanup. Unsubscribe
-     * runs WITHOUT middleware: teardown must not depend on auth that may already be gone.
+     * Ends a socket: the route's close handlers hear it first, while the socket is still in its
+     * rooms; one that throws is logged and never keeps the socket standing. Then the hub drops it.
      *
      * @param int $fd
      *
@@ -243,19 +286,107 @@ final class RouterRT extends Router implements SseHandlerInterface
         $socket = $this->hub->socket($fd);
 
         if ($binding !== null && $socket !== null && $binding['socket'] === $socket) {
-            $binding['controller']->unsubscribe($socket, $binding['params']);
+            $closed = new SocketClosed(
+                socket: $socket,
+                params: $binding['params'],
+                identity: $socket->identity() ?? new SocketIdentity(''),
+                rooms: $this->hub->adapter()->roomsOf($fd),
+            );
+
+            foreach ($binding['route']->getCloseHandlers() as [$class, $method]) {
+                try {
+                    $this->call($class, $method, $closed);
+                } catch (Throwable $failure) {
+                    $this->tracer()?->channel('app')->error('realtime.close_failed', [
+                        'handler' => $class . '::' . $method,
+                        'exception' => $failure::class,
+                        'message' => $failure->getMessage(),
+                    ]);
+                }
+            }
         }
 
         unset($this->wsBindings[$fd]);
         $this->hub->handleClose($fd);
     }
 
+    private function throughMiddleware(WsRoute $route, WsEvent $event, SocketMessage $message): mixed
+    {
+        $chain = fn(SocketMessage $message): mixed => $this->call($event->class, $event->method, $message);
+
+        foreach (array_reverse($route->getMiddlewares()) as $middlewareClass) {
+            $middleware = $this->container->get($middlewareClass);
+
+            if (!$middleware instanceof MessageMiddleware) {
+                throw new RoutingException("'{$middlewareClass}' must implement " . MessageMiddleware::class);
+            }
+
+            $next = $chain;
+            $chain = static fn(SocketMessage $message): mixed => $middleware->process($message, $next);
+        }
+
+        return $chain($message);
+    }
+
     /**
-     * Match a channel path (the WS connection URL) against the WS route patterns.
+     * @param class-string $class
+     */
+    private function call(string $class, string $method, SocketMessage|SocketClosed $subject): mixed
+    {
+        $handler = [$this->container->get($class), $method];
+
+        if (!is_callable($handler)) {
+            throw new RoutingException("Socket handler {$class}::{$method} cannot be called.");
+        }
+
+        return $handler($subject);
+    }
+
+    /**
+     * @param array<string, mixed> $reply
+     */
+    private function answer(Socket $socket, int|null $ack, array $reply): void
+    {
+        if ($ack === null) {
+            return;
+        }
+
+        try {
+            $socket->emit('ack', ['ack' => $ack, ...$reply]);
+        } catch (JsonException $failure) {
+            $this->tracer()?->channel('app')->error('realtime.frame_failed', [
+                'exception' => $failure::class,
+                'message' => $failure->getMessage(),
+            ]);
+
+            $socket->emit('ack', ['ack' => $ack, 'errors' => $this->errors(RealtimeErrors::FAILED)]);
+        }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function errors(RealtimeErrors $error): array
+    {
+        $factory = $this->container->has(ErrorBagFactory::class) ? $this->container->get(ErrorBagFactory::class) : null;
+        $bag = $factory instanceof ErrorBagFactory ? $factory->create() : new ErrorBag();
+
+        return $bag->add($error)->toArray();
+    }
+
+    private function tracer(): TracerInterface|null
+    {
+        $tracer = $this->container->has(TracerInterface::class) ? $this->container->get(TracerInterface::class) : null;
+
+        return $tracer instanceof TracerInterface ? $tracer : null;
+    }
+
+    /**
+     * Match a socket's path against the socket routes.
      *
      * @param string $channel
      *
-     * @return ?RouteMatch
+     * @return RouteMatch|null
      */
     private function matchChannel(string $channel): RouteMatch|null
     {
@@ -271,75 +402,6 @@ final class RouterRT extends Router implements SseHandlerInterface
     }
 
     /**
-     * Run the route's WebSocket middleware around $core (the subscribe call). A
-     * middleware that never calls next() short-circuits — $core never runs, which is
-     * how open-time middleware rejects a connection.
-     *
-     * @param array<string, int|string> $params
-     * @param array<mixed, mixed> $payload
-     * @param Route $route
-     * @param Socket $socket
-     * @param string $event
-     * @param ?Ack $ack
-     * @param Closure $core
-     *
-     * @return void
-     */
-    private function runMiddleware(Route $route, Socket $socket, string $event, array $params, array $payload, Ack|null $ack, Closure $core): void
-    {
-        $chain = $core;
-        $middlewares = ($this->wsRoutes[$route->getPattern()] ?? null)?->getMiddlewares() ?? [];
-
-        foreach (array_reverse($middlewares) as $middlewareClass) {
-            $middleware = $this->container->get($middlewareClass);
-
-            if (!$middleware instanceof WebSocketMiddleware) {
-                throw new RoutingException("'{$middlewareClass}' must implement " . WebSocketMiddleware::class);
-            }
-
-            $next = $chain;
-            $chain = static function () use ($middleware, $socket, $event, $params, $payload, $ack, $next): void {
-                $middleware->process($socket, $event, $params, $payload, $ack, $next);
-            };
-        }
-
-        $chain();
-    }
-
-    /**
-     * Resolve a convention-dispatched event to a controller call (event 'message' →
-     * onMessage). subscribe/unsubscribe are lifecycle, handled at open/close — not here.
-     *
-     * @param array<string, int|string> $params
-     * @param array<mixed, mixed> $payload
-     * @param object $controller
-     * @param string $event
-     * @param Socket $socket
-     * @param ?Ack $ack
-     *
-     * @return (Closure(): void)|null
-     */
-    private function resolveEventHandler(object $controller, string $event, Socket $socket, array $params, array $payload, Ack|null $ack): null|Closure
-    {
-        $method = $this->eventToMethod($event);
-
-        if (!is_callable([$controller, $method])) {
-            return null;
-        }
-
-        $handler = Closure::fromCallable([$controller, $method]);
-
-        return static function () use ($handler, $socket, $params, $payload, $ack): void {
-            $handler($socket, $params, $payload, $ack);
-        };
-    }
-
-    /**
-     * Normalise router params (loosely typed mixed) to their guaranteed int|string.
-     * Only {id:int} value-coerces to int (TrieMatcher::castParams); every other type —
-     * string, slug, uuid, mongo_id, locale, wildcard, custom — is a regex constraint
-     * whose value stays a string. So a param is exactly int|string.
-     *
      * @param array<string, mixed> $params
      *
      * @return array<string, int|string>
@@ -354,24 +416,6 @@ final class RouterRT extends Router implements SseHandlerInterface
             },
             $params,
         );
-    }
-
-    /**
-     * event 'message' → 'onMessage'; 'order.create' → 'onOrderCreate'.
-     *
-     * @param string $event
-     *
-     * @return string
-     */
-    private function eventToMethod(string $event): string
-    {
-        $method = 'on';
-
-        foreach (explode('.', $event) as $part) {
-            $method .= ucfirst($part);
-        }
-
-        return $method;
     }
 
     /**
@@ -612,11 +656,11 @@ final class RouterRT extends Router implements SseHandlerInterface
      *
      * @param string $method
      * @param string $pattern
-     * @param string $handler
+     * @param Closure|string $handler
      *
      * @return Route
      */
-    private function addRtRoute(string $method, string $pattern, string $handler): Route
+    private function addRtRoute(string $method, string $pattern, Closure|string $handler): Route
     {
         $fullPattern = $this->buildPattern($pattern);
         $segments = Path::segments($fullPattern);
@@ -637,6 +681,16 @@ final class RouterRT extends Router implements SseHandlerInterface
         $compiler = new RouteCompiler($this->getPatterns());
         $root = $compiler->compile($this->rtRoutes);
         $this->rtMatcher = new TrieMatcher($root);
+    }
+
+    /**
+     * @return array<Closure|string>
+     */
+    private function listedMiddlewares(Route $route): array
+    {
+        $wsRoute = $this->wsRoutes[$route->getPattern()] ?? null;
+
+        return $wsRoute === null ? $route->getMiddlewares() : [...$wsRoute->getDoors(), ...$wsRoute->getMiddlewares()];
     }
 
     /**
@@ -671,7 +725,7 @@ final class RouterRT extends Router implements SseHandlerInterface
                 'pattern' => '/' . ltrim($route->getPattern(), '/'),
                 'name' => $route->getName(),
                 'handler' => $handlerString,
-                'middlewares' => ($this->wsRoutes[$route->getPattern()] ?? null)?->getMiddlewares() ?? $route->getMiddlewares(),
+                'middlewares' => $this->listedMiddlewares($route),
                 'hosts' => $route->getHosts(),
                 'where' => $route->getWhere(),
                 'scope' => $route->getScope()?->getName(),

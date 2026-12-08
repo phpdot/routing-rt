@@ -19,6 +19,7 @@
     "require": {
         "php": ">=8.5",
         "phpdot/contracts": "^0.7",
+        "phpdot/error": "^0.7",
         "phpdot/realtime": "^0.7",
         "phpdot/routing": "^0.7",
         "psr/container": "^2.0",

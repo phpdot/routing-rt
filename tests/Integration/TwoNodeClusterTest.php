@@ -140,12 +140,13 @@ final class TwoNodeClusterTest extends TestCase
         self::assertIsArray($decoded, "a non-JSON frame arrived: {$frame}");
 
         /*
-         * Skip the bookkeeping frames that race the broadcast: ack replies
-         * and the presence roster the join sends to the arriving socket.
+         * Skip the bookkeeping frames that race the broadcast: ack replies,
+         * the ready frame, and the presence roster the join sends to the
+         * arriving socket.
          */
         $event = (string) ($decoded['event'] ?? '');
 
-        if ($event === 'ack' || str_starts_with($event, 'presence')) {
+        if ($event === 'ack' || $event === 'ready' || str_starts_with($event, 'presence')) {
             return $this->nextEvent($socket);
         }
 
