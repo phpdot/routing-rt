@@ -138,17 +138,37 @@ session — a socket outlives many requests.
 ### Message middleware
 
 ```php
-final readonly class Throttle implements MessageMiddleware
+final readonly class StillValid implements MessageMiddleware
 {
     public function process(SocketMessage $message, Closure $next): mixed
     {
-        return $this->tooFast($message) ? $this->slowDown() : $next($message);
+        return $this->stands($message->identity) ? $next($message) : $this->ended($message->socket);
     }
 }
 ```
 
 Runs around every message, in the order given; what it returns is answered in the handler's
-place.
+place. `$message->answers` is false for a `noAck()` event.
+
+### Throttle
+
+`Message\Throttle` holds one socket to what a page would ever do, in the worker's memory — a
+socket lives on one worker, so nothing is asked of a store:
+
+| Limit | Default | What happens |
+|---|---|---|
+| Frames unanswered at once | 10 | the next one closes the socket with `4429` |
+| The same fire-and-forget frame again | not within 0.04s | dropped, the handler never runs |
+| An event given its own floor | — | the same, for that event, answered or not |
+
+```php
+Throttle::class => singleton(fn () => new Throttle(floors: ['presence' => 1.0])),
+```
+
+"The same frame" is the same event with the same data, so an activity's stop is never lost to
+the start just before it. 64 frames are remembered for one socket before it starts over. A
+limit across servers — thirty posts a minute for one user — is not this middleware's: it needs
+a shared store.
 
 ### Closing
 

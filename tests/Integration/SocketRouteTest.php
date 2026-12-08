@@ -20,6 +20,7 @@ use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Routing\Exception\RoutingException;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
+use PHPdot\Routing\RouterRT\Message\Throttle;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\NotAControllerStub;
@@ -346,6 +347,22 @@ final class SocketRouteTest extends TestCase
         $this->router->dispatchWsMessage(1, '{"data":1}');
 
         self::assertCount(1, $this->frames(1));
+    }
+
+    #[Test]
+    public function theThrottleDropsARepeatedFireAndForgetFrameAndLeavesAnsweredOnesAlone(): void
+    {
+        $this->container->set(Throttle::class, new Throttle(floor: 5.0));
+        $this->route->middleware(Throttle::class);
+        $this->open(1);
+
+        $this->send(1, 'posts.typing', 'p1');
+        $this->send(1, 'posts.typing', 'p1');
+        $this->send(1, 'posts.read', 'p1', ack: 1);
+        $this->send(1, 'posts.read', 'p1', ack: 2);
+
+        self::assertSame(['typing', 'read', 'read'], $this->posts->order);
+        self::assertSame([], $this->sender->disconnected);
     }
 
     #[Test]

@@ -274,6 +274,7 @@ final class RouterRT extends Router implements SseHandlerInterface
                 socket: $socket,
                 params: $binding['params'],
                 identity: $socket->identity() ?? new SocketIdentity(''),
+                answers: $event->answers(),
             ));
 
             $this->answer($socket, $answers, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);

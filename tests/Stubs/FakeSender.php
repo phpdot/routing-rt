@@ -14,6 +14,11 @@ final class FakeSender implements ConnectionSenderInterface
     /** @var array<int, list<string>> fd → frames pushed. */
     public array $sent = [];
 
+    /**
+     * @var list<array{fd: int, code: int, reason: string}>
+     */
+    public array $disconnected = [];
+
     public function pushWs(int $fd, string $frame): bool
     {
         $this->sent[$fd][] = $frame;
@@ -28,6 +33,8 @@ final class FakeSender implements ConnectionSenderInterface
 
     public function disconnect(int $fd, int $code = 1000, string $reason = ''): bool
     {
+        $this->disconnected[] = ['fd' => $fd, 'code' => $code, 'reason' => $reason];
+
         return true;
     }
 
