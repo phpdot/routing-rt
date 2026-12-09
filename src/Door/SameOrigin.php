@@ -15,9 +15,9 @@ namespace PHPdot\Routing\RouterRT\Door;
 
 use PHPdot\Realtime\Socket;
 use PHPdot\Routing\Router;
-use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 
-final readonly class SameOrigin implements Door
+final readonly class SameOrigin implements DoorInterface
 {
     public function __construct(
         private Router $router,

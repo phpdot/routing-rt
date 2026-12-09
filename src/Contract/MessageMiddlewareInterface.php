@@ -14,7 +14,7 @@ namespace PHPdot\Routing\RouterRT\Contract;
 use Closure;
 use PHPdot\Routing\RouterRT\Channel\SocketMessage;
 
-interface MessageMiddleware
+interface MessageMiddlewareInterface
 {
     /**
      * @param SocketMessage $message

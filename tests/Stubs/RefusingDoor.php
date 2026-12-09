@@ -12,9 +12,9 @@ declare(strict_types=1);
 namespace PHPdot\Routing\RouterRT\Tests\Stubs;
 
 use PHPdot\Realtime\Socket;
-use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 
-final class RefusingDoor implements Door
+final class RefusingDoor implements DoorInterface
 {
     public function refusal(Socket $socket, array $params): string|null
     {

@@ -12,10 +12,10 @@ declare(strict_types=1);
 namespace PHPdot\Routing\RouterRT\Tests\Stubs;
 
 use PHPdot\Realtime\Socket;
-use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 use Swoole\Coroutine;
 
-final class SlowDoor implements Door
+final class SlowDoor implements DoorInterface
 {
     public function __construct(
         private readonly bool $admits,

@@ -13,9 +13,9 @@ namespace PHPdot\Routing\RouterRT\Tests\Stubs;
 
 use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Realtime\Socket;
-use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 
-final class SignedInDoor implements Door
+final class SignedInDoor implements DoorInterface
 {
     public int $asked = 0;
 

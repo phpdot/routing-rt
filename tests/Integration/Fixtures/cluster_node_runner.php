@@ -30,7 +30,7 @@ use PHPdot\Redis\RedisConnection;
 use PHPdot\Routing\RouterRT\Bridge\WsServerAdapter;
 use PHPdot\Routing\RouterRT\Channel\SocketMessage;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
-use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 use PHPdot\Server\Config\HttpServerConfig;
 use PHPdot\Server\Config\ServerConfig;
@@ -101,7 +101,7 @@ $maintenance = new ClusterMaintenance(
     reapLockTtlSeconds: 3,
 );
 
-$chat = new class implements Door {
+$chat = new class implements DoorInterface {
     public static Hub $hub;
 
     public function refusal(Socket $socket, array $params): string|null

@@ -13,9 +13,9 @@ namespace PHPdot\Routing\RouterRT\Tests\Stubs;
 
 use Closure;
 use PHPdot\Routing\RouterRT\Channel\SocketMessage;
-use PHPdot\Routing\RouterRT\Contract\MessageMiddleware;
+use PHPdot\Routing\RouterRT\Contract\MessageMiddlewareInterface;
 
-final class RecordingMessageMiddleware implements MessageMiddleware
+final class RecordingMessageMiddleware implements MessageMiddlewareInterface
 {
     /**
      * @var list<string>

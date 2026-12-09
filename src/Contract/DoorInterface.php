@@ -14,7 +14,7 @@ namespace PHPdot\Routing\RouterRT\Contract;
 
 use PHPdot\Realtime\Socket;
 
-interface Door
+interface DoorInterface
 {
     /**
      * Why this socket may not open, or null to let it through.

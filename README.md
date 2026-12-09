@@ -76,7 +76,7 @@ A door decides, once, whether a socket may open. Doors are asked in order; the f
 answers a reason refuses the socket.
 
 ```php
-final readonly class SignedIn implements Door
+final readonly class SignedIn implements DoorInterface
 {
     public function refusal(Socket $socket, array $params): string|null
     {
@@ -138,7 +138,7 @@ session — a socket outlives many requests.
 ### Message middleware
 
 ```php
-final readonly class StillValid implements MessageMiddleware
+final readonly class StillValid implements MessageMiddlewareInterface
 {
     public function process(SocketMessage $message, Closure $next): mixed
     {

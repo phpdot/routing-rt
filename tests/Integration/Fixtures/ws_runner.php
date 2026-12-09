@@ -25,7 +25,7 @@ use PHPdot\Realtime\Socket;
 use PHPdot\Routing\RouterRT\Bridge\WsServerAdapter;
 use PHPdot\Routing\RouterRT\Channel\SocketMessage;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
-use PHPdot\Routing\RouterRT\Contract\Door;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 use PHPdot\Server\Config\HttpServerConfig;
 use PHPdot\Server\Config\ServerConfig;
@@ -62,7 +62,7 @@ $container = new class implements Psr\Container\ContainerInterface {
     }
 };
 
-$gate = new class ($refuses) implements Door {
+$gate = new class ($refuses) implements DoorInterface {
     public function __construct(private readonly bool $refuses) {}
 
     public function refusal(Socket $socket, array $params): string|null

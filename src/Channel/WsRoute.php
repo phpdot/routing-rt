@@ -14,20 +14,20 @@ namespace PHPdot\Routing\RouterRT\Channel;
 
 use PHPdot\Routing\Exception\RoutingException;
 use PHPdot\Routing\Route\Route;
-use PHPdot\Routing\RouterRT\Contract\Door;
-use PHPdot\Routing\RouterRT\Contract\MessageMiddleware;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
+use PHPdot\Routing\RouterRT\Contract\MessageMiddlewareInterface;
 
 final class WsRoute
 {
     private const array RESERVED = ['ping', 'pong', 'ready', 'ack'];
 
     /**
-     * @var list<class-string<Door>>
+     * @var list<class-string<DoorInterface>>
      */
     private array $doors = [];
 
     /**
-     * @var list<class-string<MessageMiddleware>>
+     * @var list<class-string<MessageMiddlewareInterface>>
      */
     private array $middlewares = [];
 
@@ -85,7 +85,7 @@ final class WsRoute
     /**
      * Adds doors: each decides, once and in this order, whether a socket may open.
      *
-     * @param class-string<Door> ...$doors
+     * @param class-string<DoorInterface> ...$doors
      *
      * @return self
      */
@@ -101,7 +101,7 @@ final class WsRoute
     /**
      * Adds middleware that runs around every message, in this order.
      *
-     * @param class-string<MessageMiddleware> ...$middlewares
+     * @param class-string<MessageMiddlewareInterface> ...$middlewares
      *
      * @return self
      */
@@ -158,7 +158,7 @@ final class WsRoute
     }
 
     /**
-     * @return list<class-string<Door>>
+     * @return list<class-string<DoorInterface>>
      */
     public function getDoors(): array
     {
@@ -166,7 +166,7 @@ final class WsRoute
     }
 
     /**
-     * @return list<class-string<MessageMiddleware>>
+     * @return list<class-string<MessageMiddlewareInterface>>
      */
     public function getMiddlewares(): array
     {

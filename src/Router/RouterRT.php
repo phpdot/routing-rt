@@ -44,8 +44,8 @@ use PHPdot\Routing\RouterRT\Channel\SocketClosed;
 use PHPdot\Routing\RouterRT\Channel\SocketMessage;
 use PHPdot\Routing\RouterRT\Channel\WsEvent;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
-use PHPdot\Routing\RouterRT\Contract\Door;
-use PHPdot\Routing\RouterRT\Contract\MessageMiddleware;
+use PHPdot\Routing\RouterRT\Contract\DoorInterface;
+use PHPdot\Routing\RouterRT\Contract\MessageMiddlewareInterface;
 use PHPdot\Routing\RouterRT\Contract\SSEController;
 use PHPdot\Routing\RouterRT\Error\RealtimeErrors;
 use PHPdot\Routing\RouterRT\Transport\SSEWriter;
@@ -176,8 +176,8 @@ final class RouterRT extends Router implements SseHandlerInterface
         foreach ($route->getDoors() as $doorClass) {
             $door = $this->container->get($doorClass);
 
-            if (!$door instanceof Door) {
-                throw new RoutingException("'{$doorClass}' must implement " . Door::class);
+            if (!$door instanceof DoorInterface) {
+                throw new RoutingException("'{$doorClass}' must implement " . DoorInterface::class);
             }
 
             try {
@@ -336,8 +336,8 @@ final class RouterRT extends Router implements SseHandlerInterface
         foreach (array_reverse($route->getMiddlewares()) as $middlewareClass) {
             $middleware = $this->container->get($middlewareClass);
 
-            if (!$middleware instanceof MessageMiddleware) {
-                throw new RoutingException("'{$middlewareClass}' must implement " . MessageMiddleware::class);
+            if (!$middleware instanceof MessageMiddlewareInterface) {
+                throw new RoutingException("'{$middlewareClass}' must implement " . MessageMiddlewareInterface::class);
             }
 
             $next = $chain;
