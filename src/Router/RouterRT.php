@@ -214,7 +214,7 @@ final class RouterRT extends Router implements SseHandlerInterface
             try {
                 $reason = $door->refusal($socket, $params);
             } catch (Throwable $failure) {
-                $this->tracer()?->channel('app')->error('realtime.door_failed', [
+                $this->tracer()?->channel('realtime')->error('realtime.door_failed', [
                     'door' => $doorClass,
                     'exception' => $failure::class,
                     'message' => $failure->getMessage(),
@@ -322,7 +322,7 @@ final class RouterRT extends Router implements SseHandlerInterface
             $this->answer($socket, $answers, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);
         } catch (Throwable $failure) {
             $this->failed($failure);
-            $this->tracer()?->channel('app')->error('realtime.frame_failed', [
+            $this->tracer()?->channel('realtime')->error('realtime.frame_failed', [
                 'event' => $event->name,
                 'exception' => $failure::class,
                 'message' => $failure->getMessage(),
@@ -372,7 +372,7 @@ final class RouterRT extends Router implements SseHandlerInterface
                 $this->acting($closed->identity, fn(): mixed => $this->call($class, $method, $closed));
             } catch (Throwable $failure) {
                 $this->failed($failure);
-                $this->tracer()?->channel('app')->error('realtime.close_failed', [
+                $this->tracer()?->channel('realtime')->error('realtime.close_failed', [
                     'handler' => $class . '::' . $method,
                     'exception' => $failure::class,
                     'message' => $failure->getMessage(),
@@ -468,7 +468,7 @@ final class RouterRT extends Router implements SseHandlerInterface
         try {
             $socket->emit('ack', ['ack' => $ack, ...$reply]);
         } catch (JsonException $failure) {
-            $this->tracer()?->channel('app')->error('realtime.frame_failed', [
+            $this->tracer()?->channel('realtime')->error('realtime.frame_failed', [
                 'exception' => $failure::class,
                 'message' => $failure->getMessage(),
             ]);

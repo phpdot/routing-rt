@@ -316,7 +316,7 @@ final class SocketRouteTest extends TestCase
         self::assertStringNotContainsString('on fire', $frame);
         self::assertSame(['S0000002'], array_column($this->lastFrame(1)['data']['errors'], 'code'));
         self::assertSame(
-            ['channel' => 'app', 'level' => 'error', 'message' => 'realtime.frame_failed', 'context' => ['event' => 'posts.breaks', 'exception' => 'RuntimeException', 'message' => 'the database is on fire']],
+            ['channel' => 'realtime', 'level' => 'error', 'message' => 'realtime.frame_failed', 'context' => ['event' => 'posts.breaks', 'exception' => 'RuntimeException', 'message' => 'the database is on fire']],
             $this->tracer->logs[0],
         );
     }
