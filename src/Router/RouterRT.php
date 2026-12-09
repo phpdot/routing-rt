@@ -24,8 +24,10 @@ namespace PHPdot\Routing\RouterRT\Router;
 use Closure;
 use JsonException;
 use PHPdot\Container\Attribute\Singleton;
+use PHPdot\Contracts\Logs\TraceKernelInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Realtime\SocketIdentity;
+use PHPdot\Contracts\Security\ActorRunnerInterface;
 use PHPdot\Contracts\Server\SseHandlerInterface;
 use PHPdot\Error\ErrorBag;
 use PHPdot\Error\ErrorBagFactory;
@@ -66,6 +68,11 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public const int REFUSED = 4403;
 
+    /**
+     * The actor of a socket no door identified.
+     */
+    public const string GUEST = 'guest';
+
     private RouteCollection $rtRoutes;
 
     private OpenGate $gate;
@@ -81,7 +88,7 @@ final class RouterRT extends Router implements SseHandlerInterface
      * owned by the worker that accepted it, and all of its open/message/close
      * events dispatch to that same worker (same locality as Hub::$sockets).
      *
-     * @var array<int, array{socket: Socket, route: WsRoute, params: array<string, int|string>}>
+     * @var array<int, array{socket: Socket, route: WsRoute, params: array<string, int|string>, traceparent: string|null}>
      */
     private array $wsBindings = [];
 
@@ -146,7 +153,9 @@ final class RouterRT extends Router implements SseHandlerInterface
         $admitted = false;
 
         try {
-            return $admitted = $this->open($fd, $request);
+            $traceparent = $request->getHeaderLine('traceparent');
+
+            return $admitted = $this->traced('socket open', $traceparent === '' ? null : $traceparent, fn(): bool => $this->open($fd, $request));
         } finally {
             if (!$admitted && $socket !== null && $this->hub->socket($fd) === $socket) {
                 $this->hub->handleClose($fd);
@@ -201,7 +210,7 @@ final class RouterRT extends Router implements SseHandlerInterface
             return false;
         }
 
-        $this->wsBindings[$fd] = ['socket' => $socket, 'route' => $route, 'params' => $params];
+        $this->wsBindings[$fd] = ['socket' => $socket, 'route' => $route, 'params' => $params, 'traceparent' => $this->traceparent()];
         $socket->emit('ready');
 
         return true;
@@ -255,10 +264,20 @@ final class RouterRT extends Router implements SseHandlerInterface
             return;
         }
 
-        $route = $binding['route'];
-        $event = $route->event($decoded['event']);
-        $ack = $decoded['ack'];
+        $event = $binding['route']->event($decoded['event']);
 
+        $this->traced(
+            'socket ' . ($event === null ? 'unknown event' : $event->name),
+            $binding['traceparent'],
+            fn() => $this->message($socket, $binding['route'], $binding['params'], $event, $decoded['data'], $decoded['ack']),
+        );
+    }
+
+    /**
+     * @param array<string, int|string> $params
+     */
+    private function message(Socket $socket, WsRoute $route, array $params, WsEvent|null $event, mixed $data, int|null $ack): void
+    {
         if ($event === null) {
             $this->answer($socket, $ack, ['errors' => $this->errors(RealtimeErrors::EVENT_UNKNOWN)]);
 
@@ -268,17 +287,19 @@ final class RouterRT extends Router implements SseHandlerInterface
         $answers = $event->answers() ? $ack : null;
 
         try {
-            $result = $this->throughMiddleware($route, $event, new SocketMessage(
+            $message = new SocketMessage(
                 event: $event->name,
-                data: $decoded['data'],
+                data: $data,
                 socket: $socket,
-                params: $binding['params'],
-                identity: $socket->identity() ?? new SocketIdentity(''),
+                params: $params,
+                identity: $socket->identity() ?? new SocketIdentity(self::GUEST),
                 answers: $event->answers(),
-            ));
+            );
+            $result = $this->acting($message->identity, fn(): mixed => $this->throughMiddleware($route, $event, $message));
 
             $this->answer($socket, $answers, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);
         } catch (Throwable $failure) {
+            $this->failed($failure);
             $this->tracer()?->channel('app')->error('realtime.frame_failed', [
                 'event' => $event->name,
                 'exception' => $failure::class,
@@ -304,29 +325,81 @@ final class RouterRT extends Router implements SseHandlerInterface
         $binding = $this->wsBindings[$fd] ?? null;
         $socket = $this->hub->socket($fd);
 
-        if ($binding !== null && $socket !== null && $binding['socket'] === $socket) {
-            $closed = new SocketClosed(
-                socket: $socket,
-                params: $binding['params'],
-                identity: $socket->identity() ?? new SocketIdentity(''),
-                rooms: $this->hub->adapter()->roomsOf($fd),
-            );
-
-            foreach ($binding['route']->getCloseHandlers() as [$class, $method]) {
-                try {
-                    $this->call($class, $method, $closed);
-                } catch (Throwable $failure) {
-                    $this->tracer()?->channel('app')->error('realtime.close_failed', [
-                        'handler' => $class . '::' . $method,
-                        'exception' => $failure::class,
-                        'message' => $failure->getMessage(),
-                    ]);
-                }
-            }
+        if ($binding !== null && $socket !== null && $binding['socket'] === $socket && $binding['route']->getCloseHandlers() !== []) {
+            $this->traced('socket close', $binding['traceparent'], fn() => $this->closed($fd, $socket, $binding['route'], $binding['params']));
         }
 
         unset($this->wsBindings[$fd]);
         $this->hub->handleClose($fd);
+    }
+
+    /**
+     * @param array<string, int|string> $params
+     */
+    private function closed(int $fd, Socket $socket, WsRoute $route, array $params): void
+    {
+        $closed = new SocketClosed(
+            socket: $socket,
+            params: $params,
+            identity: $socket->identity() ?? new SocketIdentity(self::GUEST),
+            rooms: $this->hub->adapter()->roomsOf($fd),
+        );
+
+        foreach ($route->getCloseHandlers() as [$class, $method]) {
+            try {
+                $this->acting($closed->identity, fn(): mixed => $this->call($class, $method, $closed));
+            } catch (Throwable $failure) {
+                $this->failed($failure);
+                $this->tracer()?->channel('app')->error('realtime.close_failed', [
+                    'handler' => $class . '::' . $method,
+                    'exception' => $failure::class,
+                    'message' => $failure->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Runs the work as its own unit of work in the given trace, when the application traces.
+     *
+     * @template T
+     *
+     * @param callable(): T $work
+     *
+     * @return T
+     */
+    private function traced(string $name, string|null $traceparent, callable $work): mixed
+    {
+        $traces = $this->container->has(TraceKernelInterface::class) ? $this->container->get(TraceKernelInterface::class) : null;
+
+        return $traces instanceof TraceKernelInterface ? $traces->handle($name, $work, $traceparent) : $work();
+    }
+
+    /**
+     * The trace the current unit of work belongs to, for the socket's later messages to continue.
+     */
+    private function traceparent(): string|null
+    {
+        return $this->container->has(TraceKernelInterface::class) ? $this->tracer()?->context()->toTraceparent() : null;
+    }
+
+    /**
+     * Runs the work as whoever the socket belongs to, when the application binds a runner.
+     *
+     * @param callable(): mixed $work
+     */
+    private function acting(SocketIdentity $identity, callable $work): mixed
+    {
+        $actors = $this->container->has(ActorRunnerInterface::class) ? $this->container->get(ActorRunnerInterface::class) : null;
+
+        return $actors instanceof ActorRunnerInterface ? $actors->runAs($identity->id, $work) : $work();
+    }
+
+    private function failed(Throwable $failure): void
+    {
+        if ($this->container->has(TraceKernelInterface::class)) {
+            $this->tracer()?->current()->setStatus('error', $failure->getMessage());
+        }
     }
 
     private function throughMiddleware(WsRoute $route, WsEvent $event, SocketMessage $message): mixed

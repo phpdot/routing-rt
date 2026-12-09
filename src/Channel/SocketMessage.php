@@ -21,7 +21,7 @@ final readonly class SocketMessage
      * @param mixed $data What the page sent with it: any JSON value
      * @param Socket $socket The socket it came over
      * @param array<string, int|string> $params The socket route's parameters
-     * @param SocketIdentity $identity Who the socket belongs to; its id is empty when no door identified it
+     * @param SocketIdentity $identity Who the socket belongs to and the message runs as; its id is `guest` when no door identified it
      * @param bool $answers Whether the event is answered; false for a fire-and-forget one
      */
     public function __construct(

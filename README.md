@@ -86,7 +86,7 @@ final readonly class SignedIn implements DoorInterface
             return 'not_signed_in';
         }
 
-        $socket->identify(new SocketIdentity($user->id, ['workspace_id' => $user->workspaceId]));
+        $socket->identify(new SocketIdentity('user:' . $user->id, ['workspace_id' => $user->workspaceId]));
         $socket->tag('session', $sessionId);
         $socket->subscribe('u:' . $user->id);
 
@@ -132,8 +132,22 @@ The errors list has the same shape as an HTTP JSON error. `->noAck()` marks a fi
 event — typing, activity — that is never answered. `ping` is answered `pong` by the router.
 
 `$message->identity` is what a door recorded with `$socket->identify()`: it lives in the
-worker's memory and is never sent to anyone. Handlers take the user from it, never from a
+worker's memory and is never sent to anyone. Its `id` is the actor the socket's messages run
+as, in the platform's actor format (`user:42`); a socket no door identified is the `guest`.
+When the container binds `PHPdot\Contracts\Security\ActorRunnerInterface` (`phpdot/iam` does),
+every message, through its middleware, and every close handler runs as that actor, so the
+services it calls are asked by the socket's user and a guest is refused the normal way. An id
+that names nobody fails the message; its handler does not run. Handlers take the user from it, never from a
 session — a socket outlives many requests.
+
+### Tracing
+
+When the container binds `PHPdot\Contracts\Logs\TraceKernelInterface` (`phpdot/logs` does), a
+socket has one trace for its whole life. Opening it is the unit of work `socket open`, which
+continues the upgrade request's `traceparent` header when it carries one. Every message is its
+own span `socket <event>` under it (`socket unknown event` for an event nobody registered, so a
+page never names a span; `ping` opens none), and the close handlers run in `socket close`. A
+handler that throws ends its span in error.
 
 ### Message middleware
 

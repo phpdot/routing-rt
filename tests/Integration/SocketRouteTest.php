@@ -225,7 +225,7 @@ final class SocketRouteTest extends TestCase
     }
 
     #[Test]
-    public function aSocketNoDoorIdentifiedHasAnEmptyIdentity(): void
+    public function aSocketNoDoorIdentifiedIsTheGuest(): void
     {
         $this->router->ws('/public', static function (WsRoute $rt): void {
             $rt->on('posts.read', [PostsSocket::class, 'read']);
@@ -234,7 +234,7 @@ final class SocketRouteTest extends TestCase
         self::assertTrue($this->open(4, path: '/public', cookies: []));
         $this->send(4, 'posts.read', 1);
 
-        self::assertSame('', $this->posts->messages[0]->identity->id);
+        self::assertSame('guest', $this->posts->messages[0]->identity->id);
     }
 
     #[Test]

@@ -19,7 +19,7 @@ final readonly class SocketClosed
     /**
      * @param Socket $socket
      * @param array<string, int|string> $params The socket route's parameters
-     * @param SocketIdentity $identity
+     * @param SocketIdentity $identity Who the socket belonged to and the handler runs as; its id is `guest` when no door identified it
      * @param list<string> $rooms The rooms it was in when it closed
      */
     public function __construct(
