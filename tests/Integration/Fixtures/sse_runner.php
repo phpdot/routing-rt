@@ -93,6 +93,18 @@ $router = new RouterRT($container, new ResponseFactory(), new Hub(new TableAdapt
 $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 $router->sse('/feed', $feed::class)->middleware($gate::class);
 
-$server = new Server(new ServerConfig(workerNum: 1, hookFlags: SWOOLE_HOOK_ALL));
-$server->attach(new HttpServer(new ResponseFactory(), new HttpServerConfig(host: '127.0.0.1', port: $port)));
+$traced = new class implements Psr\Container\ContainerInterface {
+    public function get(string $id): mixed
+    {
+        return $id === PHPdot\Contracts\Logs\TracerInterface::class ? new PHPdot\Routing\RouterRT\Tests\Stubs\RecordingTracer() : throw new LogicException($id . ' is not bound');
+    }
+
+    public function has(string $id): bool
+    {
+        return $id === PHPdot\Contracts\Logs\TracerInterface::class;
+    }
+};
+
+$server = new Server($traced, new ServerConfig(workerNum: 1, hookFlags: SWOOLE_HOOK_ALL));
+$server->attach(new HttpServer($traced, new ResponseFactory(), new HttpServerConfig(host: '127.0.0.1', port: $port)));
 $server->serve($router);
