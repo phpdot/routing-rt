@@ -798,7 +798,7 @@ final class RouterRT extends Router implements SseHandlerInterface
     {
         $compiler = new RouteCompiler($this->getPatterns());
         $root = $compiler->compile($this->rtRoutes);
-        $this->rtMatcher = new TrieMatcher($root);
+        $this->rtMatcher = new TrieMatcher($root, $this->sealOpener());
     }
 
     /**

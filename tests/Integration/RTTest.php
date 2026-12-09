@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace PHPdot\Routing\RouterRT\Tests\Integration;
 
+use PHPdot\Contracts\Crypt\CipherInterface;
+use PHPdot\Crypto\Config\CryptoConfig;
+use PHPdot\Crypto\Crypto;
 use PHPdot\Http\Factory\ResponseFactory;
 use PHPdot\Http\Message\ServerRequest;
 use PHPdot\Realtime\Adapter\TableAdapter;
@@ -65,6 +68,20 @@ final class RTTest extends TestCase
 
         self::assertTrue($handled);
         self::assertStringContainsString('event: ping', $output);
+    }
+
+    #[Test]
+    public function aStreamOnASealedIdOpensOnlyForAnIdThatOpens(): void
+    {
+        $crypto = new Crypto(new CryptoConfig(key: 'a-test-key-a-test-key-a-test-key-a-test-key'));
+        $this->container->set(CipherInterface::class, $crypto);
+        $this->rt->sse('/feed/{id:uuid|sealed}', FeedControllerStub::class)->seals('feeds.feed');
+        $write = static fn(string $data): bool => true;
+        $close = static fn(): null => null;
+
+        self::assertTrue($this->rt->handleSse($this->sseRequest('/feed/' . $crypto->encrypt('01a23ebe-4718-7c62-9bf1-0a67ff06236b', 'feeds.feed')), $write, $close));
+        self::assertFalse($this->rt->handleSse($this->sseRequest('/feed/01a23ebe-4718-7c62-9bf1-0a67ff06236b'), $write, $close));
+        self::assertFalse($this->rt->handleSse($this->sseRequest('/feed/' . $crypto->encrypt('01a23ebe-4718-7c62-9bf1-0a67ff06236b', 'notes.note')), $write, $close));
     }
 
     #[Test]
