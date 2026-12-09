@@ -19,6 +19,7 @@ use PHPdot\Realtime\Hub;
 use PHPdot\Routing\Exception\RoutingException;
 use PHPdot\Routing\RouterRT\Bridge\WsServerAdapter;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\NotAControllerStub;
 use PHPdot\Routing\RouterRT\Tests\Stubs\SignedInDoor;
@@ -37,6 +38,7 @@ final class WsServerAdapterTest extends TestCase
         $sender = new FakeSender();
         $hub = new Hub(new TableAdapter($sender), $sender);
         $router = new RouterRT(new StubContainer(), new ResponseFactory(), $hub);
+        $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $router->get('/page', static fn(): ResponseInterface => new ResponseFactory()->createResponse(200));
 
         $pipeline = new class ($router) implements RequestHandlerInterface {
@@ -67,6 +69,7 @@ final class WsServerAdapterTest extends TestCase
         $hub = new Hub(new TableAdapter($sender), $sender);
         $container = new StubContainer();
         $router = new RouterRT($container, new ResponseFactory(), $hub);
+        $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $router->ws('/rt', static function (): void {})->door(SignedInDoor::class, NotAControllerStub::class);
         $closed = [];
 

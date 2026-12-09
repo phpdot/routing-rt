@@ -24,6 +24,7 @@ use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\PostsSocket;
 use PHPdot\Routing\RouterRT\Tests\Stubs\StubContainer;
@@ -58,6 +59,7 @@ final class SocketTraceTest extends TestCase
         $sender = new FakeSender();
         $this->hub = new Hub(new TableAdapter($sender), $sender);
         $this->router = new RouterRT($container, new ResponseFactory(), $this->hub);
+        $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 
         $container->set(PostsSocket::class, new PostsSocket());
         $container->set(TracerInterface::class, new CoreTracer($scope, $this->written));

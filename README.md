@@ -125,8 +125,15 @@ answer**, sent as an `ack` frame when the page gave an `ack` id:
 |---|---|
 | returns a value | `{"ack": 7, "result": …}` |
 | returns an `ErrorBag` | `{"ack": 7, "errors": […]}` |
-| throws | `{"ack": 7, "errors": [S0001002]}` — logged as `realtime.frame_failed`, its message never sent |
-| is not registered for that event | `{"ack": 7, "errors": [S0001001]}` |
+| throws | `{"ack": 7, "errors": [the application's `failed` code]}` — logged as `realtime.frame_failed`, its message never sent |
+| is not registered for that event | `{"ack": 7, "errors": [the application's `eventUnknown` code]}` |
+
+The package defines no error codes: the application gives the router its own two before it
+registers a socket route, and their texts are the application's.
+
+```php
+$router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
+```
 
 The errors list has the same shape as an HTTP JSON error. `->noAck()` marks a fire-and-forget
 event — typing, activity — that is never answered. `ping` is answered `pong` by the router.
@@ -198,13 +205,6 @@ $server->serve(new WsServerAdapter(http: $pipeline, router: $router, hub: $hub))
 
 `http` is the application's whole HTTP pipeline, ending in the router; the adapter never sends
 an HTTP request straight to the router.
-
-### Error texts
-
-`translations/en/realtime.php` holds the English text of the router's two errors
-(`realtime.errors.event_unknown`, `realtime.errors.failed`). With `phpdot/package` the
-translator reads it by itself; an application replaces a text by defining the same key.
-Without it, add the directory to the translator's sources.
 
 `list()` returns every route (HTTP, WS, SSE); `compile()` compiles them all.
 

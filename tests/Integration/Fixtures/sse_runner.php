@@ -17,6 +17,7 @@ use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Routing\RouterRT\Contract\SSEController;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Transport\SSEWriter;
 use PHPdot\Server\Config\HttpServerConfig;
@@ -88,6 +89,8 @@ $container->services[$gate::class] = $gate;
 $container->services[$feed::class] = $feed;
 
 $router = new RouterRT($container, new ResponseFactory(), new Hub(new TableAdapter($sender), $sender));
+
+$router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 $router->sse('/feed', $feed::class)->middleware($gate::class);
 
 $server = new Server(new ServerConfig(workerNum: 1, hookFlags: SWOOLE_HOOK_ALL));

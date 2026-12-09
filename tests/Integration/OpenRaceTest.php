@@ -20,6 +20,7 @@ use PHPdot\Realtime\Hub;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Router\OpenGate;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\PostsSocket;
 use PHPdot\Routing\RouterRT\Tests\Stubs\SlowDoor;
@@ -44,6 +45,7 @@ final class OpenRaceTest extends TestCase
         $this->container = new StubContainer();
         $this->hub = new Hub(new TableAdapter($sender), $sender);
         $this->router = new RouterRT($this->container, new ResponseFactory(), $this->hub);
+        $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $this->chat = new PostsSocket();
         $this->container->set(PostsSocket::class, $this->chat);
         $this->router->ws('/chat/{room}', static function (WsRoute $rt): void {
@@ -198,6 +200,7 @@ final class OpenRaceTest extends TestCase
     public function outsideACoroutineNothingWaits(): void
     {
         $router = new RouterRT($this->container, new ResponseFactory(), $this->hub);
+        $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $router->ws('/chat/{room}', static function (WsRoute $rt): void {
             $rt->on('message', [PostsSocket::class, 'read']);
         });

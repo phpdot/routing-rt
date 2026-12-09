@@ -10,6 +10,7 @@ use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Routing\Matcher\RouteMatch;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FeedControllerStub;
 use PHPdot\Routing\RouterRT\Tests\Stubs\NotAControllerStub;
@@ -41,6 +42,7 @@ final class RTTest extends TestCase
         $this->sender = new FakeSender();
         $this->hub = new Hub(new TableAdapter($this->sender), $this->sender);
         $this->rt = new RouterRT($this->container, new ResponseFactory(), $this->hub);
+        $this->rt->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
     }
 
     // --- SSE ---

@@ -32,6 +32,7 @@ use PHPdot\Routing\RouterRT\Channel\SocketMessage;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Server\Config\HttpServerConfig;
 use PHPdot\Server\Config\ServerConfig;
 use PHPdot\Server\Connection\ConnectionRegistry;
@@ -151,6 +152,8 @@ $container->services[MaintenanceTick::class] = $maintenanceTick;
 $container->services[MaintenanceHalt::class] = new MaintenanceHalt($maintenanceTick);
 
 $router = new RouterRT($container, new ResponseFactory(), $hub);
+
+$router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 $router->ws('/room/{name}', static function (WsRoute $rt) use ($chat): void {
     $rt->on('message', [$chat::class, 'message']);
 })->door($chat::class);

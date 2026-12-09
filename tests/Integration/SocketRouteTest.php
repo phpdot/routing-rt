@@ -22,6 +22,7 @@ use PHPdot\Routing\Exception\RoutingException;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Message\Throttle;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\NotAControllerStub;
 use PHPdot\Routing\RouterRT\Tests\Stubs\PostsSocket;
@@ -60,6 +61,7 @@ final class SocketRouteTest extends TestCase
         $this->sender = new FakeSender();
         $this->hub = new Hub(new TableAdapter($this->sender), $this->sender);
         $this->router = new RouterRT($this->container, new ResponseFactory(), $this->hub);
+        $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 
         $this->posts = new PostsSocket();
         $this->door = new SignedInDoor();
@@ -256,6 +258,30 @@ final class SocketRouteTest extends TestCase
     }
 
     #[Test]
+    public function aSocketRouteCannotBeRegisteredBeforeTheApplicationGaveItsErrorCodes(): void
+    {
+        $router = new RouterRT($this->container, new ResponseFactory(), $this->hub);
+
+        $this->expectException(RoutingException::class);
+        $this->expectExceptionMessage('wsErrors()');
+
+        $router->ws('/rt', static function (): void {});
+    }
+
+    #[Test]
+    public function thePageIsAnsweredWithTheCodesTheApplicationGave(): void
+    {
+        $this->open(1);
+        $this->send(1, 'posts.nothing', null, ack: 9);
+        $unknown = $this->lastFrame(1)['data']['errors'][0];
+        $this->send(1, 'posts.breaks', null, ack: 10);
+        $failed = $this->lastFrame(1)['data']['errors'][0];
+
+        self::assertSame(AppErrors::EVENT_UNKNOWN->value, $unknown['code']);
+        self::assertSame(AppErrors::FAILED->value, $failed['code']);
+    }
+
+    #[Test]
     public function anErrorBagIsAnsweredAsTheErrorsList(): void
     {
         $this->open(1);
@@ -264,7 +290,7 @@ final class SocketRouteTest extends TestCase
         $ack = $this->lastFrame(1)['data'];
         self::assertSame(3, $ack['ack']);
         self::assertArrayNotHasKey('result', $ack);
-        self::assertSame('S0001001', $ack['errors'][0]['code']);
+        self::assertSame('S0000001', $ack['errors'][0]['code']);
         self::assertSame('post', $ack['errors'][0]['context']);
     }
 
@@ -276,7 +302,7 @@ final class SocketRouteTest extends TestCase
 
         $ack = $this->lastFrame(1)['data'];
         self::assertSame(9, $ack['ack']);
-        self::assertSame(['S0001001'], array_column($ack['errors'], 'code'));
+        self::assertSame(['S0000001'], array_column($ack['errors'], 'code'));
         self::assertSame('NOT_FOUND', strtoupper((string) $ack['errors'][0]['type']));
     }
 
@@ -288,7 +314,7 @@ final class SocketRouteTest extends TestCase
 
         $frame = $this->sender->sent[1][array_key_last($this->sender->sent[1])];
         self::assertStringNotContainsString('on fire', $frame);
-        self::assertSame(['S0001002'], array_column($this->lastFrame(1)['data']['errors'], 'code'));
+        self::assertSame(['S0000002'], array_column($this->lastFrame(1)['data']['errors'], 'code'));
         self::assertSame(
             ['channel' => 'app', 'level' => 'error', 'message' => 'realtime.frame_failed', 'context' => ['event' => 'posts.breaks', 'exception' => 'RuntimeException', 'message' => 'the database is on fire']],
             $this->tracer->logs[0],
@@ -301,7 +327,7 @@ final class SocketRouteTest extends TestCase
         $this->open(1);
         $this->send(1, 'posts.unencodable', null, ack: 5);
 
-        self::assertSame(['S0001002'], array_column($this->lastFrame(1)['data']['errors'], 'code'));
+        self::assertSame(['S0000002'], array_column($this->lastFrame(1)['data']['errors'], 'code'));
     }
 
     #[Test]

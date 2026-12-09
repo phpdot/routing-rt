@@ -14,7 +14,6 @@ namespace PHPdot\Routing\RouterRT\Tests\Stubs;
 use PHPdot\Error\ErrorBag;
 use PHPdot\Routing\RouterRT\Channel\SocketClosed;
 use PHPdot\Routing\RouterRT\Channel\SocketMessage;
-use PHPdot\Routing\RouterRT\Error\RealtimeErrors;
 use RuntimeException;
 
 final class PostsSocket
@@ -52,7 +51,7 @@ final class PostsSocket
 
     public function missing(SocketMessage $message): ErrorBag
     {
-        return new ErrorBag()->add(RealtimeErrors::EVENT_UNKNOWN, 'post');
+        return new ErrorBag()->add(AppErrors::EVENT_UNKNOWN, 'post');
     }
 
     public function breaks(SocketMessage $message): never

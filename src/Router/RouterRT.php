@@ -31,6 +31,7 @@ use PHPdot\Contracts\Security\ActorRunnerInterface;
 use PHPdot\Contracts\Server\SseHandlerInterface;
 use PHPdot\Error\ErrorBag;
 use PHPdot\Error\ErrorBagFactory;
+use PHPdot\Error\ErrorCodeInterface;
 use PHPdot\Realtime\Event;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
@@ -49,7 +50,6 @@ use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 use PHPdot\Routing\RouterRT\Contract\MessageMiddlewareInterface;
 use PHPdot\Routing\RouterRT\Contract\SSEController;
-use PHPdot\Routing\RouterRT\Error\RealtimeErrors;
 use PHPdot\Routing\RouterRT\Transport\SSEWriter;
 use PHPdot\Routing\Utils\Path;
 use Psr\Container\ContainerInterface;
@@ -73,9 +73,15 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public const string GUEST = 'guest';
 
+    private const string NO_CODES = 'Socket routes need the application\'s error codes: call wsErrors() before ws().';
+
     private RouteCollection $rtRoutes;
 
     private OpenGate $gate;
+
+    private ErrorCodeInterface|null $eventUnknown = null;
+
+    private ErrorCodeInterface|null $failed = null;
     private MatcherInterface|null $rtMatcher = null;
 
     /**
@@ -110,6 +116,18 @@ final class RouterRT extends Router implements SseHandlerInterface
     }
 
     /**
+     * Gives the router the application's error codes: a package defines none of its own.
+     *
+     * @param ErrorCodeInterface $eventUnknown Answered when nothing is registered for the event a page sent
+     * @param ErrorCodeInterface $failed Answered when a handler threw, or its result could not be sent
+     */
+    public function wsErrors(ErrorCodeInterface $eventUnknown, ErrorCodeInterface $failed): void
+    {
+        $this->eventUnknown = $eventUnknown;
+        $this->failed = $failed;
+    }
+
+    /**
      * Registers a socket route: the path pages open their socket on. The closure registers the
      * events the socket answers; doors and message middleware are added on what is returned.
      *
@@ -124,6 +142,10 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public function ws(string $pattern, Closure $events): WsRoute
     {
+        if ($this->eventUnknown === null || $this->failed === null) {
+            throw new RoutingException(self::NO_CODES);
+        }
+
         $route = $this->addRtRoute('WS', $pattern, $events);
         $wsRoute = new WsRoute($route);
         $events($wsRoute);
@@ -279,7 +301,7 @@ final class RouterRT extends Router implements SseHandlerInterface
     private function message(Socket $socket, WsRoute $route, array $params, WsEvent|null $event, mixed $data, int|null $ack): void
     {
         if ($event === null) {
-            $this->answer($socket, $ack, ['errors' => $this->errors(RealtimeErrors::EVENT_UNKNOWN)]);
+            $this->answer($socket, $ack, ['errors' => $this->errors($this->eventUnknown)]);
 
             return;
         }
@@ -306,7 +328,7 @@ final class RouterRT extends Router implements SseHandlerInterface
                 'message' => $failure->getMessage(),
             ]);
 
-            $this->answer($socket, $answers, ['errors' => $this->errors(RealtimeErrors::FAILED)]);
+            $this->answer($socket, $answers, ['errors' => $this->errors($this->failed)]);
         }
     }
 
@@ -451,15 +473,19 @@ final class RouterRT extends Router implements SseHandlerInterface
                 'message' => $failure->getMessage(),
             ]);
 
-            $socket->emit('ack', ['ack' => $ack, 'errors' => $this->errors(RealtimeErrors::FAILED)]);
+            $socket->emit('ack', ['ack' => $ack, 'errors' => $this->errors($this->failed)]);
         }
     }
 
     /**
      * @return list<array<string, mixed>>
      */
-    private function errors(RealtimeErrors $error): array
+    private function errors(ErrorCodeInterface|null $error): array
     {
+        if ($error === null) {
+            throw new RoutingException(self::NO_CODES);
+        }
+
         $factory = $this->container->has(ErrorBagFactory::class) ? $this->container->get(ErrorBagFactory::class) : null;
         $bag = $factory instanceof ErrorBagFactory ? $factory->create() : new ErrorBag();
 
