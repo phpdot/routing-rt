@@ -20,12 +20,18 @@ final class ProceedingWsOverHttpTest extends WsHarness
         $socket = $this->openWebSocket($this->portNumber(), '/chat/general');
 
         $ready = json_decode($this->readTextFrame($socket), true, 8);
+        self::assertIsArray($ready);
         self::assertSame('ready', $ready['event'], 'an admitted socket is told it is ready');
 
         fwrite($socket, $this->encodeMaskedTextFrame('{"event":"message","data":{"text":"hi"},"ack":7}'));
 
         $echo = json_decode($this->readTextFrame($socket), true, 8);
         $ack = json_decode($this->readTextFrame($socket), true, 8);
+        self::assertIsArray($echo);
+        self::assertIsArray($echo['data']);
+        self::assertIsArray($ack);
+        self::assertIsArray($ack['data']);
+        self::assertIsArray($ack['data']['result']);
 
         self::assertSame('echo', $echo['event']);
         self::assertSame('general', $echo['data']['room'], 'the named param from the connection URL reached the controller');
@@ -39,7 +45,7 @@ final class ProceedingWsOverHttpTest extends WsHarness
     }
 
     /**
-     * @return int
+     * @return string
      */
     protected function scenario(): string
     {

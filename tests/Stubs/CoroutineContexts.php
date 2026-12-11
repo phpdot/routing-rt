@@ -23,8 +23,6 @@ final class CoroutineContexts implements ContextProviderInterface
 
     public function getContext(): ContextInterface
     {
-        $id = Coroutine::getCid();
-
-        return $this->contexts[is_int($id) ? $id : 0] ??= new ArrayContext();
+        return $this->contexts[Coroutine::getCid()] ??= new ArrayContext();
     }
 }

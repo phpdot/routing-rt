@@ -34,7 +34,8 @@ final class TwoNodeClusterTest extends TestCase
             self::markTestSkipped('ext-swoole is not loaded.');
         }
 
-        $redisPort = (int) (getenv('REDIS_PORT') ?: 6380);
+        $redisPortEnv = getenv('REDIS_PORT');
+        $redisPort = $redisPortEnv === false || $redisPortEnv === '' ? 6380 : (int) $redisPortEnv;
         $probe = @fsockopen('127.0.0.1', $redisPort, $errno, $errstr, 0.5);
 
         if ($probe === false) {
@@ -105,13 +106,16 @@ final class TwoNodeClusterTest extends TestCase
 
         self::assertSame('said', $heardOne['event'], 'the sender node did not hear its own room broadcast');
         self::assertSame('said', $heardTwo['event'], 'the OTHER node never received the relayed broadcast');
+        self::assertIsArray($heardTwo['data']);
         self::assertSame('cross', $heardTwo['data']['text']);
 
         /*
          * The peer dies HARD — no drain, no farewell, the membership that
          * maintenance must eventually reap. The survivor keeps answering.
          */
-        posix_kill(proc_get_status($this->nodes[0])['pid'], SIGKILL);
+        $doomed = $this->nodes[0];
+        self::assertIsResource($doomed);
+        posix_kill(proc_get_status($doomed)['pid'], SIGKILL);
         usleep(500_000);
 
         fwrite($onNodeTwo, $this->encodeMaskedTextFrame('{"event":"message","data":{"text":"after"}}'));
@@ -119,6 +123,7 @@ final class TwoNodeClusterTest extends TestCase
         $heardAfter = $this->nextEvent($onNodeTwo);
 
         self::assertSame('said', $heardAfter['event'], 'the surviving node stopped answering after its peer died');
+        self::assertIsArray($heardAfter['data']);
         self::assertSame('after', $heardAfter['data']['text']);
 
         fclose($onNodeOne);
@@ -134,7 +139,6 @@ final class TwoNodeClusterTest extends TestCase
     {
         $frame = $this->readTextFrame($socket);
 
-        /** @var array<string, mixed> $decoded */
         $decoded = json_decode($frame, true, 16);
 
         self::assertIsArray($decoded, "a non-JSON frame arrived: {$frame}");
@@ -144,13 +148,21 @@ final class TwoNodeClusterTest extends TestCase
          * the ready frame, and the presence roster the join sends to the
          * arriving socket.
          */
-        $event = (string) ($decoded['event'] ?? '');
+        $event = $decoded['event'] ?? '';
+        self::assertIsString($event);
 
         if ($event === 'ack' || $event === 'ready' || str_starts_with($event, 'presence')) {
             return $this->nextEvent($socket);
         }
 
-        return $decoded;
+        $fields = [];
+
+        foreach ($decoded as $key => $value) {
+            self::assertIsString($key);
+            $fields[$key] = $value;
+        }
+
+        return $fields;
     }
 
     /**

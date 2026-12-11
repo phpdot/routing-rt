@@ -84,7 +84,9 @@ final class SocketTraceTest extends TestCase
 
         self::assertSame(['socket open', 'socket posts.read', 'socket posts.read', 'socket close'], array_column($spans, 'name'));
         self::assertSame([self::TRACE, self::TRACE, self::TRACE, self::TRACE], array_column($spans, 'trace_id'));
-        self::assertCount(4, array_unique(array_column($spans, 'span_id')));
+        $spanIds = array_column($spans, 'span_id');
+        self::assertContainsOnlyString($spanIds);
+        self::assertCount(4, array_unique($spanIds));
         self::assertSame($spans[0]['span_id'], $spans[1]['parent_span_id']);
         self::assertSame($spans[0]['span_id'], $spans[2]['parent_span_id']);
         self::assertSame($spans[0]['span_id'], $spans[3]['parent_span_id']);

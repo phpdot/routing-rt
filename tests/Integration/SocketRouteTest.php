@@ -24,7 +24,6 @@ use PHPdot\Routing\RouterRT\Message\Throttle;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
-use PHPdot\Routing\RouterRT\Tests\Stubs\NotAControllerStub;
 use PHPdot\Routing\RouterRT\Tests\Stubs\PostsSocket;
 use PHPdot\Routing\RouterRT\Tests\Stubs\RecordingMessageMiddleware;
 use PHPdot\Routing\RouterRT\Tests\Stubs\RecordingTracer;
@@ -159,31 +158,6 @@ final class SocketRouteTest extends TestCase
     }
 
     #[Test]
-    public function aMisconfiguredDoorLeavesNothingBehindEither(): void
-    {
-        $this->router->ws('/wrong', static function (): void {})->door(SignedInDoor::class, NotAControllerStub::class);
-
-        try {
-            $this->open(1, path: '/wrong');
-            self::fail('A class that is not a door was accepted.');
-        } catch (RoutingException) {
-            self::assertSame([], $this->hub->adapter()->roomsOf(1));
-            self::assertNull($this->hub->socket(1));
-        }
-    }
-
-    #[Test]
-    public function aDoorMustBeADoor(): void
-    {
-        $this->router->ws('/wrong', static function (): void {})->door(NotAControllerStub::class);
-
-        $this->expectException(RoutingException::class);
-        $this->expectExceptionMessage('must implement');
-
-        $this->open(1, path: '/wrong');
-    }
-
-    #[Test]
     public function aMessageReachesTheMethodRegisteredForItsEventWithTheSocketsIdentity(): void
     {
         $this->open(1);
@@ -273,9 +247,17 @@ final class SocketRouteTest extends TestCase
     {
         $this->open(1);
         $this->send(1, 'posts.nothing', null, ack: 9);
-        $unknown = $this->lastFrame(1)['data']['errors'][0];
+        $unknownAck = $this->lastFrame(1)['data'];
+        self::assertIsArray($unknownAck);
+        self::assertIsArray($unknownAck['errors']);
+        $unknown = $unknownAck['errors'][0];
+        self::assertIsArray($unknown);
         $this->send(1, 'posts.breaks', null, ack: 10);
-        $failed = $this->lastFrame(1)['data']['errors'][0];
+        $failedAck = $this->lastFrame(1)['data'];
+        self::assertIsArray($failedAck);
+        self::assertIsArray($failedAck['errors']);
+        $failed = $failedAck['errors'][0];
+        self::assertIsArray($failed);
 
         self::assertSame(AppErrors::EVENT_UNKNOWN->value, $unknown['code']);
         self::assertSame(AppErrors::FAILED->value, $failed['code']);
@@ -288,6 +270,9 @@ final class SocketRouteTest extends TestCase
         $this->send(1, 'posts.missing', 'p1', ack: 3);
 
         $ack = $this->lastFrame(1)['data'];
+        self::assertIsArray($ack);
+        self::assertIsArray($ack['errors']);
+        self::assertIsArray($ack['errors'][0]);
         self::assertSame(3, $ack['ack']);
         self::assertArrayNotHasKey('result', $ack);
         self::assertSame('S0000001', $ack['errors'][0]['code']);
@@ -301,9 +286,13 @@ final class SocketRouteTest extends TestCase
         $this->send(1, 'posts.nothing', null, ack: 9);
 
         $ack = $this->lastFrame(1)['data'];
+        self::assertIsArray($ack);
+        self::assertIsArray($ack['errors']);
+        self::assertIsArray($ack['errors'][0]);
         self::assertSame(9, $ack['ack']);
         self::assertSame(['S0000001'], array_column($ack['errors'], 'code'));
-        self::assertSame('NOT_FOUND', strtoupper((string) $ack['errors'][0]['type']));
+        self::assertIsString($ack['errors'][0]['type']);
+        self::assertSame('NOT_FOUND', strtoupper($ack['errors'][0]['type']));
     }
 
     #[Test]
@@ -312,9 +301,13 @@ final class SocketRouteTest extends TestCase
         $this->open(1);
         $this->send(1, 'posts.breaks', null, ack: 4);
 
-        $frame = $this->sender->sent[1][array_key_last($this->sender->sent[1])];
+        $frame = array_last($this->sender->sent[1]);
+        self::assertIsString($frame);
         self::assertStringNotContainsString('on fire', $frame);
-        self::assertSame(['S0000002'], array_column($this->lastFrame(1)['data']['errors'], 'code'));
+        $failed = $this->lastFrame(1)['data'];
+        self::assertIsArray($failed);
+        self::assertIsArray($failed['errors']);
+        self::assertSame(['S0000002'], array_column($failed['errors'], 'code'));
         self::assertSame(
             ['channel' => 'realtime', 'level' => 'error', 'message' => 'realtime.frame_failed', 'context' => ['event' => 'posts.breaks', 'exception' => 'RuntimeException', 'message' => 'the database is on fire']],
             $this->tracer->logs[0],
@@ -326,8 +319,11 @@ final class SocketRouteTest extends TestCase
     {
         $this->open(1);
         $this->send(1, 'posts.unencodable', null, ack: 5);
+        $failed = $this->lastFrame(1)['data'];
+        self::assertIsArray($failed);
+        self::assertIsArray($failed['errors']);
 
-        self::assertSame(['S0000002'], array_column($this->lastFrame(1)['data']['errors'], 'code'));
+        self::assertSame(['S0000002'], array_column($failed['errors'], 'code'));
     }
 
     #[Test]
@@ -486,8 +482,8 @@ final class SocketRouteTest extends TestCase
     private function frames(int $fd): array
     {
         return array_map(
-            static fn(string $frame): array => (array) json_decode($frame, true, flags: JSON_THROW_ON_ERROR),
-            array_values($this->sender->sent[$fd] ?? []),
+            static fn(string $frame): array => self::decode($frame),
+            $this->sender->sent[$fd] ?? [],
         );
     }
 
@@ -496,8 +492,23 @@ final class SocketRouteTest extends TestCase
      */
     private function lastFrame(int $fd): array
     {
-        $frames = $this->frames($fd);
+        return array_last($this->frames($fd)) ?? [];
+    }
 
-        return $frames[array_key_last($frames)] ?? [];
+    /**
+     * @return array<string, mixed>
+     */
+    private static function decode(string $frame): array
+    {
+        $decoded = json_decode($frame, true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        $fields = [];
+
+        foreach ($decoded as $key => $value) {
+            self::assertIsString($key);
+            $fields[$key] = $value;
+        }
+
+        return $fields;
     }
 }

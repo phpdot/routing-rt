@@ -82,7 +82,9 @@ final class SocketActorTest extends TestCase
         $this->send(1, null, ack: 1);
 
         self::assertSame(['user:42' => ['user:42']], $this->who->seen);
-        self::assertSame('user:42', $this->lastFrame(1)['data']['result']);
+        $answer = $this->lastFrame(1)['data'];
+        self::assertIsArray($answer);
+        self::assertSame('user:42', $answer['result']);
         self::assertSame('cli:cli', $this->context->identity()->type() . ':' . $this->context->identity()->id());
     }
 
@@ -118,8 +120,12 @@ final class SocketActorTest extends TestCase
         });
 
         self::assertSame(['user:1' => ['user:1', 'user:1'], 'user:2' => ['user:2', 'user:2']], $this->who->seen);
-        self::assertSame('user:1', $this->lastFrame(1)['data']['result']);
-        self::assertSame('user:2', $this->lastFrame(2)['data']['result']);
+        $first = $this->lastFrame(1)['data'];
+        $second = $this->lastFrame(2)['data'];
+        self::assertIsArray($first);
+        self::assertIsArray($second);
+        self::assertSame('user:1', $first['result']);
+        self::assertSame('user:2', $second['result']);
     }
 
     #[Test]
@@ -129,7 +135,9 @@ final class SocketActorTest extends TestCase
         $this->send(1, null, ack: 1);
 
         self::assertSame([], $this->who->seen);
-        self::assertArrayHasKey('errors', $this->lastFrame(1)['data']);
+        $answer = $this->lastFrame(1)['data'];
+        self::assertIsArray($answer);
+        self::assertArrayHasKey('errors', $answer);
         self::assertSame('realtime.frame_failed', $this->tracer->logs[0]['message']);
     }
 
@@ -151,8 +159,23 @@ final class SocketActorTest extends TestCase
      */
     private function lastFrame(int $fd): array
     {
-        $frames = array_values($this->sender->sent[$fd] ?? []);
+        return self::decode(array_last($this->sender->sent[$fd] ?? []) ?? '{}');
+    }
 
-        return (array) json_decode($frames[array_key_last($frames)] ?? '{}', true, flags: JSON_THROW_ON_ERROR);
+    /**
+     * @return array<string, mixed>
+     */
+    private static function decode(string $frame): array
+    {
+        $decoded = json_decode($frame, true, flags: JSON_THROW_ON_ERROR);
+        self::assertIsArray($decoded);
+        $fields = [];
+
+        foreach ($decoded as $key => $value) {
+            self::assertIsString($key);
+            $fields[$key] = $value;
+        }
+
+        return $fields;
     }
 }

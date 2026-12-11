@@ -83,6 +83,9 @@ trait WebSocketClientTrait
         return $this->encodeMaskedFrame(0x82, $payload); // FIN + binary
     }
 
+    /**
+     * @param int<0, 255> $firstByte
+     */
     protected function encodeMaskedFrame(int $firstByte, string $payload): string
     {
         $length = strlen($payload);
@@ -127,7 +130,7 @@ trait WebSocketClientTrait
         $length = ord($header[1]) & 0x7F; // server frames are not masked
         if ($length === 126) {
             $extended = unpack('n', $this->readBytes($socket, 2));
-            $length = is_array($extended) ? (int) $extended[1] : 0;
+            $length = is_array($extended) && is_int($extended[1]) ? $extended[1] : 0;
         }
 
         $payload = $length === 0 ? '' : $this->readBytes($socket, $length);
@@ -142,7 +145,7 @@ trait WebSocketClientTrait
     {
         $buffer = '';
         while (strlen($buffer) < $count) {
-            $chunk = fread($socket, $count - strlen($buffer));
+            $chunk = fread($socket, max(1, $count - strlen($buffer)));
             if ($chunk === '' || $chunk === false || stream_get_meta_data($socket)['timed_out'] === true) {
                 break;
             }

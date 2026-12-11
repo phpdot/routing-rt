@@ -65,7 +65,7 @@ abstract class WsHarness extends TestCase
             }
 
             if (proc_get_status($this->process)['running'] === true) {
-                foreach ($this->processTree((int) proc_get_status($this->process)['pid']) as $pid) {
+                foreach ($this->processTree(proc_get_status($this->process)['pid']) as $pid) {
                     @posix_kill($pid, SIGKILL);
                 }
             }
@@ -147,7 +147,7 @@ abstract class WsHarness extends TestCase
         $pids = [$pid];
         $children = (string) shell_exec('pgrep -P ' . $pid . ' 2>/dev/null');
 
-        foreach (array_filter(array_map('intval', explode("\n", trim($children)))) as $child) {
+        foreach (array_filter(array_map('intval', explode("\n", trim($children))), static fn(int $child): bool => $child !== 0) as $child) {
             foreach ($this->processTree($child) as $descendant) {
                 $pids[] = $descendant;
             }

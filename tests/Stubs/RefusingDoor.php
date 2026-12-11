@@ -16,7 +16,7 @@ use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 
 final class RefusingDoor implements DoorInterface
 {
-    public function refusal(Socket $socket, array $params): string|null
+    public function refusal(Socket $socket, array $params): string
     {
         return 'nobody_gets_in';
     }

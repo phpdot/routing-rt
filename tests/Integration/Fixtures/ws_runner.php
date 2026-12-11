@@ -73,6 +73,9 @@ $gate = new class ($refuses) implements DoorInterface {
 };
 
 $chat = new class {
+    /**
+     * @return array{ok: bool}
+     */
     public function message(SocketMessage $message): array
     {
         $data = is_array($message->data) ? $message->data : [];

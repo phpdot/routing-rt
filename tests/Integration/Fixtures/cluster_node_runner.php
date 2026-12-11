@@ -47,7 +47,7 @@ while (!is_file($autoload . '/vendor/autoload.php') && dirname($autoload) !== $a
 require $autoload . '/vendor/autoload.php';
 
 $port = (int) ($argv[1] ?? 0);
-$nodeId = (string) ($argv[2] ?? '');
+$nodeId = $argv[2] ?? '';
 $redisPort = (int) ($argv[3] ?? 6380);
 
 if ($port <= 0 || $nodeId === '') {
@@ -91,7 +91,7 @@ $adapter = new RedisAdapter(
     ),
     sender: $registry,
     nodeId: $nodeId,
-    prefix: 'rt-test:cluster:' . (string) ($argv[4] ?? 'shared'),
+    prefix: 'rt-test:cluster:' . ($argv[4] ?? 'shared'),
 );
 
 $hub = new Hub($adapter, $registry);
@@ -124,6 +124,9 @@ $chat = new class implements DoorInterface {
         return null;
     }
 
+    /**
+     * @return array{ok: bool}
+     */
     public function message(SocketMessage $message): array
     {
         /*
