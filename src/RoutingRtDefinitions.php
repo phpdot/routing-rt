@@ -48,6 +48,7 @@ final class RoutingRtDefinitions implements DefinitionsProviderInterface
                 new RouterRT(self::get($c, ContainerInterface::class), self::get($c, ResponseFactoryInterface::class), self::get($c, Hub::class), new OpenGate($rt->openGateSeconds)),
                 $routing,
                 self::get($c, RouteDiscovery::class),
+                $manifest,
             )),
             RouterRT::class => singleton(static function (ContainerInterface $c): RouterRT {
                 $router = self::get($c, Router::class);
