@@ -33,7 +33,6 @@ use PHPdot\Routing\RoutingDefinitions;
 use PHPdot\Server\ServerDefinitions;
 use Psr\Container\ContainerInterface;
 use Psr\Http\Message\ResponseFactoryInterface;
-use Psr\Http\Server\RequestHandlerInterface;
 
 #[Definitions(replaces: [Router::class, ServerDefinitions::HANDLER])]
 final class RoutingRtDefinitions implements DefinitionsProviderInterface
@@ -57,7 +56,7 @@ final class RoutingRtDefinitions implements DefinitionsProviderInterface
             }),
             Throttle::class => singleton(static fn(): Throttle => new Throttle($rt->throttleMost, $rt->throttleFloor, $rt->throttleFloors, $rt->throttleRemembered)),
             ServerDefinitions::HANDLER => singleton(static fn(ContainerInterface $c): WsServerAdapter => new WsServerAdapter(
-                self::get($c, RequestHandlerInterface::class),
+                ServerDefinitions::rootHandler($c),
                 self::get($c, RouterRT::class),
                 self::get($c, Hub::class),
             )),
