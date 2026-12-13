@@ -23,7 +23,6 @@ namespace PHPdot\Routing\RouterRT\Router;
 
 use Closure;
 use JsonException;
-use PHPdot\Container\Attribute\Singleton;
 use PHPdot\Contracts\Logs\TraceKernelInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Realtime\SocketIdentity;
@@ -60,7 +59,6 @@ use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Throwable;
 
-#[Singleton]
 final class RouterRT extends Router implements SseHandlerInterface
 {
     /**
@@ -104,15 +102,17 @@ final class RouterRT extends Router implements SseHandlerInterface
      * @param ContainerInterface $container
      * @param ResponseFactoryInterface $responseFactory
      * @param Hub $hub
+     * @param OpenGate $gate Holds a frame or close until its socket's open is decided
      */
     public function __construct(
         private readonly ContainerInterface $container,
         private readonly ResponseFactoryInterface $responseFactory,
         private readonly Hub $hub,
+        OpenGate $gate = new OpenGate(),
     ) {
         parent::__construct($container, $responseFactory);
         $this->rtRoutes = new RouteCollection();
-        $this->gate = new OpenGate();
+        $this->gate = $gate;
     }
 
     /**

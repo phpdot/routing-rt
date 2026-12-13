@@ -14,13 +14,11 @@ declare(strict_types=1);
 namespace PHPdot\Routing\RouterRT\Message;
 
 use Closure;
-use PHPdot\Container\Attribute\Singleton;
 use PHPdot\Realtime\Socket;
 use PHPdot\Routing\RouterRT\Channel\SocketMessage;
 use PHPdot\Routing\RouterRT\Contract\MessageMiddlewareInterface;
 use WeakMap;
 
-#[Singleton]
 final class Throttle implements MessageMiddlewareInterface
 {
     public const int TOO_MANY = 4429;

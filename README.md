@@ -24,14 +24,15 @@ SSE streams through an `SSEWriter`.
 | `phpdot/error` | `^0.7` |
 | `phpdot/realtime` | `^0.7` |
 | `phpdot/routing` | `^0.7` |
+| `phpdot/server` | `^0.7` |
 | `psr/container` | `^2.0` |
 | `psr/http-factory` | `^1.0` |
 | `psr/http-message` | `^2.0` |
 | `psr/http-server-handler` | `^1.0` |
 | `psr/http-server-middleware` | `^1.0` |
 
-`phpdot/container` is a dev-only suggestion — the `#[Singleton]` attribute on `RouterRT` is inert until a
-phpdot application reflects it.
+`phpdot/container` is a dev-only suggestion: the container attributes are inert until a phpdot application
+reflects them.
 
 ## Installation
 
@@ -182,8 +183,16 @@ socket lives on one worker, so nothing is asked of a store:
 | The same fire-and-forget frame again | not within 0.04s | dropped, the handler never runs |
 | An event given its own floor | — | the same, for that event, answered or not |
 
+In a phpdot application the limits come from `config/routing-rt.php`:
+
 ```php
-Throttle::class => singleton(fn () => new Throttle(floors: ['presence' => 1.0])),
+return [
+    'throttleMost' => 10,
+    'throttleFloor' => 0.04,
+    'throttleFloors' => ['presence' => 1.0],
+    'throttleRemembered' => 64,
+    'openGateSeconds' => 10.0,   // how long a frame waits for its socket's open to be decided
+];
 ```
 
 "The same frame" is the same event with the same data, so an activity's stop is never lost to
@@ -198,6 +207,12 @@ socket leaves its rooms. One that throws is logged as `realtime.close_failed` an
 the socket standing.
 
 ### Serving it
+
+In a phpdot application installing the package is the whole step. Its provider (`RoutingRtDefinitions`) declares
+that it replaces two ids: `Router::class` becomes `RouterRT`, mounted from `config/routing.php` as phpdot/routing
+mounts its own, and the server's `server.handler` becomes `WsServerAdapter` over the project's
+`RequestHandlerInterface`. The pipeline and its order stay the project's. The project still calls `wsErrors()` with
+its own error codes before its first `ws()` route. By hand:
 
 ```php
 $server->serve(new WsServerAdapter(http: $pipeline, router: $router, hub: $hub));

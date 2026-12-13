@@ -22,6 +22,7 @@ use PHPdot\Realtime\Bridge\MaintenanceTick;
 use PHPdot\Realtime\Bridge\RedisConnectionCommands;
 use PHPdot\Realtime\Bridge\RelayHalt;
 use PHPdot\Realtime\Bridge\RelayListener;
+use PHPdot\Realtime\Config\RealtimeConfig;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Maintenance\ClusterMaintenance;
 use PHPdot\Realtime\Socket;
@@ -161,6 +162,7 @@ $maintenanceTick = new MaintenanceTick($maintenance);
 
 $container->services[$chat::class] = $chat;
 $container->services[RedisSubscriber::class] = $subscriber;
+$container->services[RealtimeConfig::class] = new RealtimeConfig(adapter: 'redis');
 $container->services[RelayListener::class] = new RelayListener($container);
 $container->services[RelayHalt::class] = new RelayHalt($container);
 $container->services[MaintenanceTick::class] = $maintenanceTick;
