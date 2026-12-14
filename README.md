@@ -101,6 +101,11 @@ final readonly class SignedIn implements DoorInterface
 - A refused socket is closed with code **4403** — final, the page must not reconnect — and the
   reason is logged as `realtime.refused` on the `security` channel with the Origin and the
   path. The reason is never sent to the client.
+- A door that finds nobody signed in throws what an HTTP request would answer 401 with (an
+  exception whose `getStatusCode()` is 401, such as phpdot/iam's `NotSignedIn`): the socket is
+  closed with **4401**, final too, so the page asks its reader to sign in again. It is logged as
+  `realtime.refused` with the reason `not_signed_in`. Any other exception refuses with 4403 and
+  is logged as `realtime.door_failed`. The transport asks `refusedWith($fd)` for the code.
 - An admitted socket is sent `ready`.
 - Frames that arrive while the doors are still deciding wait for the decision; nothing is
   handled for a socket no door has admitted.
@@ -135,6 +140,34 @@ registers a socket route, and their texts are the application's.
 ```php
 $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 ```
+
+### Socket routes in a route provider
+
+A route provider that serves a socket implements `SocketRouteProviderInterface`: the router mounts
+its `routes()` as always, then asks `sockets(RouterRT $router)` for its socket routes, so one
+provider holds every route of what it serves.
+
+### The as-of question
+
+A page that holds records asks, once it is `ready`, which of them changed since the version it
+has: one message, `live.as_of`, whose data maps each collection to its part of the question.
+Each collection's part goes to the method its module registered, through the route's message
+middleware and as the socket's actor; the answer maps each collection to what its method
+returned. A collection no method answers for is left out; one method's `ErrorBag` answers the
+whole question.
+
+```php
+$app->ws('/rt', function (WsRoute $rt): void {
+    $rt->asOf('blog.posts', [PostsPartials::class, 'asOf']);
+});
+```
+
+```json
+{"event": "live.as_of", "data": {"blog.posts": [["p1", "2026-01-01T00:00:00.000000Z"]]}, "ack": 3}
+{"ack": 3, "result": {"blog.posts": [{"id": "p1", "title": "…", "modified_at": "…"}]}}
+```
+
+The name `live.as_of` is reserved: `on()` refuses it.
 
 The errors list has the same shape as an HTTP JSON error. `->noAck()` marks a fire-and-forget
 event — typing, activity — that is never answered. `ping` is answered `pong` by the router.

@@ -19,7 +19,13 @@ use PHPdot\Routing\RouterRT\Contract\MessageMiddlewareInterface;
 
 final class WsRoute
 {
-    private const array RESERVED = ['ping', 'pong', 'ready', 'ack'];
+    /**
+     * The one question a page asks on `ready`: for every collection it holds, which records changed after the
+     * version it has. Each collection's answer comes from the method registered for it with asOf().
+     */
+    public const string AS_OF = 'live.as_of';
+
+    private const array RESERVED = ['ping', 'pong', 'ready', 'ack', self::AS_OF];
 
     /**
      * @var list<class-string<DoorInterface>>
@@ -40,6 +46,11 @@ final class WsRoute
      * @var list<array{class-string, string}>
      */
     private array $closing = [];
+
+    /**
+     * @var array<string, WsEvent>
+     */
+    private array $asOf = [];
 
     public function __construct(
         private readonly Route $route,
@@ -66,6 +77,33 @@ final class WsRoute
         }
 
         return $this->events[$event] = new WsEvent($event, $handler[0], $handler[1]);
+    }
+
+    /**
+     * Registers the method that answers the as-of question for one collection. It receives a SocketMessage whose
+     * data is that collection's part of the question (the pairs of id and version the page holds) and returns the
+     * records changed since, whole; an ErrorBag answers the whole question with its errors.
+     *
+     * @param string $collection The collection's name, as the page and the records name it (auth.users)
+     * @param array{class-string, string} $handler Class and method; the method receives a SocketMessage
+     *
+     * @throws RoutingException When the name is empty or the collection already has a method on this route
+     *
+     * @return self
+     */
+    public function asOf(string $collection, array $handler): self
+    {
+        if ($collection === '') {
+            throw new RoutingException('An as-of method needs the name of its collection.');
+        }
+
+        if (isset($this->asOf[$collection])) {
+            throw new RoutingException("The collection '{$collection}' has two as-of methods on '{$this->route->getPattern()}'.");
+        }
+
+        $this->asOf[$collection] = new WsEvent(self::AS_OF, $handler[0], $handler[1]);
+
+        return $this;
     }
 
     /**
@@ -139,6 +177,16 @@ final class WsRoute
     public function event(string $name): WsEvent|null
     {
         return $this->events[$name] ?? null;
+    }
+
+    /**
+     * The as-of methods, by the collection each answers for.
+     *
+     * @return array<string, WsEvent>
+     */
+    public function getAsOf(): array
+    {
+        return $this->asOf;
     }
 
     /**

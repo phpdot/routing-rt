@@ -23,6 +23,7 @@ namespace PHPdot\Routing\RouterRT\Router;
 
 use Closure;
 use JsonException;
+use Override;
 use PHPdot\Contracts\Logs\TraceKernelInterface;
 use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Realtime\SocketIdentity;
@@ -36,6 +37,7 @@ use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
 use PHPdot\Routing\Compiler\RouteCompiler;
 use PHPdot\Routing\Contract\MatcherInterface;
+use PHPdot\Routing\Contract\RouteProviderInterface;
 use PHPdot\Routing\Exception\RoutingException;
 use PHPdot\Routing\Matcher\RouteMatch;
 use PHPdot\Routing\Matcher\TrieMatcher;
@@ -48,6 +50,7 @@ use PHPdot\Routing\RouterRT\Channel\WsEvent;
 use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Contract\DoorInterface;
 use PHPdot\Routing\RouterRT\Contract\MessageMiddlewareInterface;
+use PHPdot\Routing\RouterRT\Contract\SocketRouteProviderInterface;
 use PHPdot\Routing\RouterRT\Contract\SSEController;
 use PHPdot\Routing\RouterRT\Transport\SSEWriter;
 use PHPdot\Routing\Utils\Path;
@@ -65,6 +68,12 @@ final class RouterRT extends Router implements SseHandlerInterface
      * The close code of a refused socket. It is final: the page must not reconnect.
      */
     public const int REFUSED = 4403;
+
+    /**
+     * The close code of a socket whose door found nobody signed in: a door that throws an exception answering 401
+     * from getStatusCode(), as an HTTP error page would. It is final too; the page asks its reader to sign in again.
+     */
+    public const int SIGNED_OUT = 4401;
 
     /**
      * The actor of a socket no door identified.
@@ -97,6 +106,13 @@ final class RouterRT extends Router implements SseHandlerInterface
     private array $wsBindings = [];
 
     /**
+     * The close code of each socket refused since its open was decided, until the transport asks for it.
+     *
+     * @var array<int, int>
+     */
+    private array $refusals = [];
+
+    /**
      * __construct.
      *
      * @param ContainerInterface $container
@@ -113,6 +129,19 @@ final class RouterRT extends Router implements SseHandlerInterface
         parent::__construct($container, $responseFactory);
         $this->rtRoutes = new RouteCollection();
         $this->gate = $gate;
+    }
+
+    /**
+     * Adds what one provider registers: its HTTP routes, then its socket routes when it has any.
+     */
+    #[Override]
+    public function provide(RouteProviderInterface $provider): void
+    {
+        parent::provide($provider);
+
+        if ($provider instanceof SocketRouteProviderInterface) {
+            $provider->sockets($this);
+        }
     }
 
     /**
@@ -158,8 +187,8 @@ final class RouterRT extends Router implements SseHandlerInterface
      * Decides whether a socket may open: its path must be a socket route and every door of that
      * route must let it through. An admitted socket is told `ready`. A refused one is logged with
      * the reason and dropped from the hub — whatever rooms or identity an earlier door gave it go
-     * with it — and must be closed with {@see self::REFUSED} by the caller. A door that throws
-     * refuses.
+     * with it — and must be closed by the caller with the code {@see self::refusedWith()} gives. A
+     * door that throws refuses; one that throws an exception answering 401 refuses as SIGNED_OUT.
      *
      * Call Hub::handleOpen($fd, $request) first — the socket must exist.
      *
@@ -170,6 +199,7 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     public function dispatchWsOpen(int $fd, ServerRequestInterface $request): bool
     {
+        unset($this->refusals[$fd]);
         $open = $this->gate->opening($fd);
         $socket = $this->hub->socket($fd);
         $admitted = false;
@@ -185,6 +215,22 @@ final class RouterRT extends Router implements SseHandlerInterface
 
             $this->gate->decided($fd, $open);
         }
+    }
+
+    /**
+     * The close code for a socket dispatchWsOpen() did not admit: SIGNED_OUT when a door found nobody signed in,
+     * REFUSED otherwise. Asked once, by whoever closes the socket.
+     *
+     * @param int $fd
+     *
+     * @return int
+     */
+    public function refusedWith(int $fd): int
+    {
+        $code = $this->refusals[$fd] ?? self::REFUSED;
+        unset($this->refusals[$fd]);
+
+        return $code;
     }
 
     private function open(int $fd, ServerRequestInterface $request): bool
@@ -214,6 +260,12 @@ final class RouterRT extends Router implements SseHandlerInterface
             try {
                 $reason = $door->refusal($socket, $params);
             } catch (Throwable $failure) {
+                if (self::signedOut($failure)) {
+                    $this->refusals[$fd] = self::SIGNED_OUT;
+
+                    return $this->refuse($request, 'not_signed_in');
+                }
+
                 $this->tracer()?->channel('realtime')->error('realtime.door_failed', [
                     'door' => $doorClass,
                     'exception' => $failure::class,
@@ -286,6 +338,16 @@ final class RouterRT extends Router implements SseHandlerInterface
             return;
         }
 
+        if ($decoded['event'] === WsRoute::AS_OF) {
+            $this->traced(
+                'socket ' . WsRoute::AS_OF,
+                $binding['traceparent'],
+                fn() => $this->asOf($socket, $binding['route'], $binding['params'], $decoded['data'], $decoded['ack']),
+            );
+
+            return;
+        }
+
         $event = $binding['route']->event($decoded['event']);
 
         $this->traced(
@@ -293,6 +355,55 @@ final class RouterRT extends Router implements SseHandlerInterface
             $binding['traceparent'],
             fn() => $this->message($socket, $binding['route'], $binding['params'], $event, $decoded['data'], $decoded['ack']),
         );
+    }
+
+    /**
+     * Answers the as-of question: each collection the route has a method for, and the page asked about, gets its
+     * part of the question; the answer holds each one's records, by collection. A collection nobody answers for is
+     * left out; one method's ErrorBag answers the whole question.
+     *
+     * @param array<string, int|string> $params
+     */
+    private function asOf(Socket $socket, WsRoute $route, array $params, mixed $data, int|null $ack): void
+    {
+        if (!is_array($data) || $route->getAsOf() === []) {
+            $this->answer($socket, $ack, ['errors' => $this->errors($this->eventUnknown)]);
+
+            return;
+        }
+
+        try {
+            $identity = $socket->identity() ?? new SocketIdentity(self::GUEST);
+            $records = [];
+
+            foreach ($route->getAsOf() as $collection => $event) {
+                if (!array_key_exists($collection, $data)) {
+                    continue;
+                }
+
+                $message = new SocketMessage(event: $event->name, data: $data[$collection], socket: $socket, params: $params, identity: $identity, answers: true);
+                $result = $this->acting($identity, fn(): mixed => $this->throughMiddleware($route, $event, $message));
+
+                if ($result instanceof ErrorBag) {
+                    $this->answer($socket, $ack, ['errors' => $result->toArray()]);
+
+                    return;
+                }
+
+                $records[$collection] = $result;
+            }
+
+            $this->answer($socket, $ack, ['result' => $records]);
+        } catch (Throwable $failure) {
+            $this->failed($failure);
+            $this->tracer()?->channel('realtime')->error('realtime.frame_failed', [
+                'event' => WsRoute::AS_OF,
+                'exception' => $failure::class,
+                'message' => $failure->getMessage(),
+            ]);
+
+            $this->answer($socket, $ack, ['errors' => $this->errors($this->failed)]);
+        }
     }
 
     /**
@@ -415,6 +526,14 @@ final class RouterRT extends Router implements SseHandlerInterface
         $actors = $this->container->has(ActorRunnerInterface::class) ? $this->container->get(ActorRunnerInterface::class) : null;
 
         return $actors instanceof ActorRunnerInterface ? $actors->runAs($identity->id, $work) : $work();
+    }
+
+    /**
+     * Whether a door's failure says nobody is signed in: an exception that answers 401, as an HTTP error would.
+     */
+    private static function signedOut(Throwable $failure): bool
+    {
+        return method_exists($failure, 'getStatusCode') && $failure->getStatusCode() === 401;
     }
 
     private function failed(Throwable $failure): void
