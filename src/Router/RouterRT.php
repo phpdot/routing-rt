@@ -32,7 +32,6 @@ use PHPdot\Contracts\Server\SseHandlerInterface;
 use PHPdot\Error\ErrorBag;
 use PHPdot\Error\ErrorBagFactory;
 use PHPdot\Error\ErrorCodeInterface;
-use PHPdot\Realtime\Event;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
 use PHPdot\Routing\Compiler\RouteCompiler;
@@ -311,7 +310,7 @@ final class RouterRT extends Router implements SseHandlerInterface
      * marked noAck() is never answered.
      *
      * @param int $fd
-     * @param string $data The raw text frame
+     * @param string $data The frame as it came on the line, in the line's encoding
      *
      * @return void
      */
@@ -326,7 +325,7 @@ final class RouterRT extends Router implements SseHandlerInterface
             return;
         }
 
-        $decoded = Event::decode($data);
+        $decoded = $this->hub->receive($data);
 
         if ($decoded === null) {
             return;

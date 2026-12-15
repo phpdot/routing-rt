@@ -42,7 +42,8 @@
         "phpstan/phpstan": "^2.0",
         "phpstan/phpstan-strict-rules": "^2.0",
         "phpunit/phpunit": "^13.0",
-        "swoole/ide-helper": "^6.0"
+        "swoole/ide-helper": "^6.0",
+        "ext-msgpack": "*"
     },
     "suggest": {
         "ext-swoole": "Lets a frame or close wait for a WebSocket open that is still being decided (the open gate); without coroutines nothing can arrive meanwhile.",
