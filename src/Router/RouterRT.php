@@ -38,6 +38,7 @@ use PHPdot\Routing\Compiler\RouteCompiler;
 use PHPdot\Routing\Contract\MatcherInterface;
 use PHPdot\Routing\Contract\RouteProviderInterface;
 use PHPdot\Routing\Exception\RoutingException;
+use PHPdot\Routing\Matcher\HostPattern;
 use PHPdot\Routing\Matcher\RouteMatch;
 use PHPdot\Routing\Matcher\TrieMatcher;
 use PHPdot\Routing\Route\Route;
@@ -91,7 +92,10 @@ final class RouterRT extends Router implements SseHandlerInterface
     private MatcherInterface|null $rtMatcher = null;
 
     /**
-     * @var array<string, WsRoute> Socket route pattern → its doors, events and middleware
+     * The socket route → its doors, events and middleware, by the route's object id: one path may be a socket route
+     * on several hosts, each with doors of its own.
+     *
+     * @var array<int, WsRoute>
      */
     private array $wsRoutes = [];
 
@@ -177,7 +181,7 @@ final class RouterRT extends Router implements SseHandlerInterface
         $route = $this->addRtRoute('WS', $pattern, $events);
         $wsRoute = new WsRoute($route);
         $events($wsRoute);
-        $this->wsRoutes[$route->getPattern()] = $wsRoute;
+        $this->wsRoutes[spl_object_id($route)] = $wsRoute;
 
         return $wsRoute;
     }
@@ -240,8 +244,8 @@ final class RouterRT extends Router implements SseHandlerInterface
             return false;
         }
 
-        $match = $this->matchChannel($request->getUri()->getPath());
-        $route = $match === null ? null : ($this->wsRoutes[$match->getRoute()->getPattern()] ?? null);
+        $match = $this->matchChannel($request);
+        $route = $match === null ? null : ($this->wsRoutes[spl_object_id($match->getRoute())] ?? null);
 
         if ($match === null || $route === null) {
             return $this->refuse($request, 'not_the_socket_path');
@@ -618,13 +622,52 @@ final class RouterRT extends Router implements SseHandlerInterface
     }
 
     /**
-     * Match a socket's path against the socket routes.
+     * The host a socket's route matched, built from the route's host pattern and the values it matched, never read
+     * from the Host header: null when the socket's route names no host pattern.
      *
-     * @param string $channel
+     * @param Socket $socket The socket being opened
+     *
+     * @return string|null The host, without a port
+     */
+    public function matchedHost(Socket $socket): string|null
+    {
+        $match = $this->matchChannel($socket->request());
+
+        if ($match === null) {
+            return null;
+        }
+
+        $route = $match->getRoute();
+        $values = array_intersect_key($match->getParameters(), array_flip($match->getHostParameters()));
+        $header = $socket->request()->getHeaderLine('host');
+
+        foreach ($route->getHosts() as $host) {
+            if (!HostPattern::isPattern($host)) {
+                continue;
+            }
+
+            $pattern = HostPattern::of($host, $this->getPatterns(), $route->getWhere());
+
+            if ($pattern->match($header) === null) {
+                continue;
+            }
+
+            $filled = $pattern->fill(array_filter($values, static fn(mixed $value): bool => is_string($value) || is_int($value)), $route->getName() ?? $route->getPattern());
+
+            return (string) preg_replace('/:\d{1,5}$/D', '', $filled);
+        }
+
+        return null;
+    }
+
+    /**
+     * Match a socket's path and host against the socket routes.
+     *
+     * @param ServerRequestInterface $request The socket's opening request
      *
      * @return RouteMatch|null
      */
-    private function matchChannel(string $channel): RouteMatch|null
+    private function matchChannel(ServerRequestInterface $request): RouteMatch|null
     {
         if ($this->rtMatcher === null) {
             $this->compileRtRoutes();
@@ -632,7 +675,7 @@ final class RouterRT extends Router implements SseHandlerInterface
 
         assert($this->rtMatcher instanceof MatcherInterface);
 
-        $result = $this->rtMatcher->match('WS', Path::segments($channel), '');
+        $result = $this->rtMatcher->match('WS', Path::segments($request->getUri()->getPath()), $request->getHeaderLine('host'));
 
         return $result instanceof RouteMatch ? $result : null;
     }
@@ -916,7 +959,7 @@ final class RouterRT extends Router implements SseHandlerInterface
     {
         $compiler = new RouteCompiler($this->getPatterns());
         $root = $compiler->compile($this->rtRoutes);
-        $this->rtMatcher = new TrieMatcher($root, $this->sealOpener());
+        $this->rtMatcher = new TrieMatcher($root, $this->sealOpener(), $compiler->hosts());
     }
 
     /**
@@ -924,7 +967,7 @@ final class RouterRT extends Router implements SseHandlerInterface
      */
     private function listedMiddlewares(Route $route): array
     {
-        $wsRoute = $this->wsRoutes[$route->getPattern()] ?? null;
+        $wsRoute = $this->wsRoutes[spl_object_id($route)] ?? null;
 
         return $wsRoute === null ? $route->getMiddlewares() : [...$wsRoute->getDoors(), ...$wsRoute->getMiddlewares()];
     }

@@ -167,6 +167,21 @@ final class WsRoute
         return $this;
     }
 
+    /**
+     * The host this socket route answers on, such as `{workspace}.example.com`; its values reach the doors and handlers
+     * with the path's. One path may be a socket route on several hosts, each with doors and events of its own.
+     *
+     * @param string $host The host, exact or a pattern
+     *
+     * @return self
+     */
+    public function host(string $host): self
+    {
+        $this->route->hosts([$host]);
+
+        return $this;
+    }
+
     public function name(string $name): self
     {
         $this->route->name($name);

@@ -17,8 +17,9 @@ use PHPdot\Http\Message\ServerRequest;
 use PHPdot\Realtime\Adapter\TableAdapter;
 use PHPdot\Realtime\Hub;
 use PHPdot\Realtime\Socket;
-use PHPdot\Routing\Router;
 use PHPdot\Routing\RouterRT\Door\SameOrigin;
+use PHPdot\Routing\RouterRT\Router\RouterRT;
+use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\StubContainer;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -64,14 +65,53 @@ final class SameOriginTest extends TestCase
     #[Test]
     public function withNoBaseUrlConfiguredNobodyIsLetThrough(): void
     {
-        $door = new SameOrigin(new Router(new StubContainer(), new ResponseFactory()));
+        $door = new SameOrigin($this->router());
 
         self::assertSame('no_base_url', $door->refusal($this->socket(['Origin' => 'https://app.example.com']), []));
     }
 
+    #[Test]
+    #[DataProvider('workspaces')]
+    public function onAHostPatternThePageMustBeOnTheHostTheRouteMatched(string $host, string $origin, string|null $refusal): void
+    {
+        $router = $this->router();
+        $router->setBaseUrl('https://example.com:8443');
+        $router->host('{workspace}.example.com:8443');
+        $router->ws('/rt', static function (): void {});
+
+        self::assertSame($refusal, new SameOrigin($router)->refusal($this->socket(['Origin' => $origin, 'Host' => $host]), []));
+    }
+
+    /**
+     * @return array<string, array{string, string, string|null}>
+     */
+    public static function workspaces(): array
+    {
+        return [
+            'its own workspace' => ['acme.example.com:8443', 'https://acme.example.com:8443', null],
+            'another workspace\'s page' => ['acme.example.com:8443', 'https://other.example.com:8443', 'another_origin'],
+            'the bare site' => ['acme.example.com:8443', 'https://example.com:8443', 'another_origin'],
+            'its own host over http' => ['acme.example.com:8443', 'http://acme.example.com:8443', 'another_origin'],
+            'its own host on another port' => ['acme.example.com:8443', 'https://acme.example.com', 'another_origin'],
+            'a host the pattern does not match' => ['evil.example:8443', 'https://evil.example:8443', 'another_origin'],
+        ];
+    }
+
     private function door(string $base): SameOrigin
     {
-        return new SameOrigin(new Router(new StubContainer(), new ResponseFactory())->setBaseUrl($base));
+        $router = $this->router();
+        $router->setBaseUrl($base);
+
+        return new SameOrigin($router);
+    }
+
+    private function router(): RouterRT
+    {
+        $sender = new FakeSender();
+        $router = new RouterRT(new StubContainer(), new ResponseFactory(), new Hub(new TableAdapter($sender), $sender));
+        $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
+
+        return $router;
     }
 
     /**

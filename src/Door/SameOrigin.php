@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 /**
  * Admits a socket only when the page that opened it is the application's own: its Origin must
- * be the configured base URL's scheme, host and port. The request's Host header is never
- * consulted — the client writes it.
+ * be the configured base URL's scheme, host and port. A socket route on a host pattern
+ * (`{workspace}.example.com`) expects the base URL's scheme and port with the host its route
+ * matched, built from the pattern and the matched values: the Host header is never copied,
+ * the client writes it.
  *
  * @author Omar Hamdan <omar@phpdot.com>
  * @license MIT
@@ -14,13 +16,13 @@ declare(strict_types=1);
 namespace PHPdot\Routing\RouterRT\Door;
 
 use PHPdot\Realtime\Socket;
-use PHPdot\Routing\Router;
 use PHPdot\Routing\RouterRT\Contract\DoorInterface;
+use PHPdot\Routing\RouterRT\Router\RouterRT;
 
 final readonly class SameOrigin implements DoorInterface
 {
     public function __construct(
-        private Router $router,
+        private RouterRT $router,
     ) {}
 
     public function refusal(Socket $socket, array $params): string|null
@@ -29,6 +31,12 @@ final readonly class SameOrigin implements DoorInterface
 
         if ($own === null) {
             return 'no_base_url';
+        }
+
+        $host = $this->router->matchedHost($socket);
+
+        if ($host !== null) {
+            $own = (string) preg_replace('#^([a-z]+://)[^:]+(:\d+)$#D', '${1}' . $host . '${2}', $own);
         }
 
         return self::origin($socket->request()->getHeaderLine('Origin')) === $own ? null : 'another_origin';

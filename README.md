@@ -110,7 +110,15 @@ final readonly class SignedIn implements DoorInterface
 - Frames that arrive while the doors are still deciding wait for the decision; nothing is
   handled for a socket no door has admitted.
 - `Door\SameOrigin` ships with the package: the page's `Origin` must be the router's base URL
-  (`Router::setBaseUrl()`). The `Host` header is never consulted.
+  (`Router::setBaseUrl()`). A socket route on a host pattern (`$router->host('{workspace}.example.com')`)
+  expects the base URL's scheme and port with the host its route matched, built from the pattern and the
+  matched values (`RouterRT::matchedHost()`); the `Host` header is never copied into it. A socket route's
+  host is matched like an HTTP route's, and its values reach the doors and handlers with the path's.
+  A socket has no `CurrentRoute`, so `url()` called while handling a socket's message does not take the
+  host's values by itself: give them from the message's parameters.
+- `$app->ws('/rt', ...)->host('{workspace}.example.com')` puts one socket route on a host. The same path may be
+  a socket on several hosts, each with its own doors and message middleware, as an HTTP path may be a route on
+  several.
 
 ### Events
 
