@@ -29,6 +29,7 @@ use PHPdot\Contracts\Logs\TracerInterface;
 use PHPdot\Contracts\Realtime\SocketIdentity;
 use PHPdot\Contracts\Security\ActorRunnerInterface;
 use PHPdot\Contracts\Server\SseHandlerInterface;
+use PHPdot\Contracts\Server\WorkerNumbersInterface;
 use PHPdot\Error\ErrorBag;
 use PHPdot\Error\ErrorBagFactory;
 use PHPdot\Error\ErrorCodeInterface;
@@ -342,10 +343,10 @@ final class RouterRT extends Router implements SseHandlerInterface
         }
 
         if ($decoded['event'] === WsRoute::AS_OF) {
-            $this->traced(
+            $this->counted(
                 'socket ' . WsRoute::AS_OF,
                 $binding['traceparent'],
-                fn() => $this->asOf($socket, $binding['route'], $binding['params'], $decoded['data'], $decoded['ack']),
+                fn(): bool => $this->asOf($socket, $binding['route'], $binding['params'], $decoded['data'], $decoded['ack']),
             );
 
             return;
@@ -353,11 +354,32 @@ final class RouterRT extends Router implements SseHandlerInterface
 
         $event = $binding['route']->event($decoded['event']);
 
-        $this->traced(
+        $this->counted(
             'socket ' . ($event === null ? 'unknown event' : $event->name),
             $binding['traceparent'],
-            fn() => $this->message($socket, $binding['route'], $binding['params'], $event, $decoded['data'], $decoded['ack']),
+            fn(): bool => $this->message($socket, $binding['route'], $binding['params'], $event, $decoded['data'], $decoded['ack']),
         );
+    }
+
+    /**
+     * One message as its own unit of work, counted among the worker's numbers when the application gathers any.
+     *
+     * @param callable(): bool $work Whether it was answered; false when the server failed it
+     */
+    private function counted(string $name, string|null $traceparent, callable $work): void
+    {
+        $began = hrtime(true);
+        $answered = false;
+
+        try {
+            $answered = $this->traced($name, $traceparent, $work);
+        } finally {
+            $numbers = $this->container->has(WorkerNumbersInterface::class) ? $this->container->get(WorkerNumbersInterface::class) : null;
+
+            if ($numbers instanceof WorkerNumbersInterface) {
+                $numbers->handled('message', $name, (hrtime(true) - $began) / 1e9, !$answered);
+            }
+        }
     }
 
     /**
@@ -366,13 +388,15 @@ final class RouterRT extends Router implements SseHandlerInterface
      * left out; one method's ErrorBag answers the whole question.
      *
      * @param array<string, int|string> $params
+     *
+     * @return bool Whether it was answered; false when a method failed
      */
-    private function asOf(Socket $socket, WsRoute $route, array $params, mixed $data, int|null $ack): void
+    private function asOf(Socket $socket, WsRoute $route, array $params, mixed $data, int|null $ack): bool
     {
         if (!is_array($data) || $route->getAsOf() === []) {
             $this->answer($socket, $ack, ['errors' => $this->errors($this->eventUnknown)]);
 
-            return;
+            return true;
         }
 
         try {
@@ -390,13 +414,15 @@ final class RouterRT extends Router implements SseHandlerInterface
                 if ($result instanceof ErrorBag) {
                     $this->answer($socket, $ack, ['errors' => $result->toArray()]);
 
-                    return;
+                    return true;
                 }
 
                 $records[$collection] = $result;
             }
 
             $this->answer($socket, $ack, ['result' => $records]);
+
+            return true;
         } catch (Throwable $failure) {
             $this->failed($failure);
             $this->tracer()?->channel('realtime')->error('realtime.frame_failed', [
@@ -406,18 +432,20 @@ final class RouterRT extends Router implements SseHandlerInterface
             ]);
 
             $this->answer($socket, $ack, ['errors' => $this->errors($this->failed)]);
+
+            return false;
         }
     }
 
     /**
      * @param array<string, int|string> $params
      */
-    private function message(Socket $socket, WsRoute $route, array $params, WsEvent|null $event, mixed $data, int|null $ack): void
+    private function message(Socket $socket, WsRoute $route, array $params, WsEvent|null $event, mixed $data, int|null $ack): bool
     {
         if ($event === null) {
             $this->answer($socket, $ack, ['errors' => $this->errors($this->eventUnknown)]);
 
-            return;
+            return true;
         }
 
         $answers = $event->answers() ? $ack : null;
@@ -434,6 +462,8 @@ final class RouterRT extends Router implements SseHandlerInterface
             $result = $this->acting($message->identity, fn(): mixed => $this->throughMiddleware($route, $event, $message));
 
             $this->answer($socket, $answers, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);
+
+            return true;
         } catch (Throwable $failure) {
             $this->failed($failure);
             $this->tracer()?->channel('realtime')->error('realtime.frame_failed', [
@@ -443,6 +473,8 @@ final class RouterRT extends Router implements SseHandlerInterface
             ]);
 
             $this->answer($socket, $answers, ['errors' => $this->errors($this->failed)]);
+
+            return false;
         }
     }
 
