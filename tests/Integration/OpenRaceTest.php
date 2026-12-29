@@ -27,6 +27,7 @@ use PHPdot\Routing\RouterRT\Tests\Stubs\SlowDoor;
 use PHPdot\Routing\RouterRT\Tests\Stubs\StubContainer;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
+use RuntimeException;
 use Swoole\Coroutine;
 
 final class OpenRaceTest extends TestCase
@@ -124,6 +125,32 @@ final class OpenRaceTest extends TestCase
 
         self::assertFalse($opened, 'the close gave up waiting and the socket is gone: nothing is left to admit');
         self::assertSame([], $this->chat->order);
+    }
+
+    #[Test]
+    public function whatFailsAsARefusedSocketIsLetGoOfHoldsNothingBack(): void
+    {
+        $this->container->set(SlowDoor::class, new SlowDoor(admits: false));
+        $waited = null;
+
+        Coroutine\run(function () use (&$waited): void {
+            Coroutine::create(function (): void {
+                try {
+                    $this->open(1);
+                    self::fail('it failed');
+                } catch (RuntimeException) {
+                }
+            });
+            $this->hub->socket(1)?->onDisconnect(static fn() => throw new RuntimeException('away'));
+            Coroutine::sleep(0.2);
+            $began = microtime(true);
+            $this->router->dispatchWsMessage(1, '{"event":"message","data":{"text":"late"}}');
+            $waited = microtime(true) - $began;
+        });
+
+        self::assertLessThan(0.1, $waited, 'the open was decided');
+        self::assertSame([], $this->chat->order);
+        self::assertNull($this->hub->socket(1));
     }
 
     #[Test]

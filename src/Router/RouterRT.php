@@ -223,11 +223,13 @@ final class RouterRT extends Router implements SseHandlerInterface
 
             throw $failure;
         } finally {
-            if (!$admitted && $socket !== null && $this->hub->socket($fd) === $socket) {
-                $this->hub->handleClose($fd);
+            try {
+                if (!$admitted && $socket !== null && $this->hub->socket($fd) === $socket) {
+                    $this->hub->handleClose($fd);
+                }
+            } finally {
+                $this->gate->decided($fd, $open);
             }
-
-            $this->gate->decided($fd, $open);
         }
     }
 
