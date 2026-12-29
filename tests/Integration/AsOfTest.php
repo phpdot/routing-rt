@@ -21,6 +21,7 @@ use PHPdot\Routing\RouterRT\Channel\WsRoute;
 use PHPdot\Routing\RouterRT\Router\RouterRT;
 use PHPdot\Routing\RouterRT\Tests\Stubs\AppErrors;
 use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
+use PHPdot\Routing\RouterRT\Tests\Stubs\NarrowingMessageMiddleware;
 use PHPdot\Routing\RouterRT\Tests\Stubs\PostsSocket;
 use PHPdot\Routing\RouterRT\Tests\Stubs\RecordingMessageMiddleware;
 use PHPdot\Routing\RouterRT\Tests\Stubs\RecordsAsOf;
@@ -44,6 +45,8 @@ final class AsOfTest extends TestCase
 
     private RecordingMessageMiddleware $middleware;
 
+    private NarrowingMessageMiddleware $narrowing;
+
     private WsRoute $route;
 
     protected function setUp(): void
@@ -58,6 +61,7 @@ final class AsOfTest extends TestCase
         $this->container->set(RecordsAsOf::class, $this->records);
         $this->container->set(SignedInDoor::class, new SignedInDoor());
         $this->container->set(RecordingMessageMiddleware::class, $this->middleware);
+        $this->container->set(NarrowingMessageMiddleware::class, $this->narrowing = new NarrowingMessageMiddleware());
         $this->container->set(RefusingMessageMiddleware::class, new RefusingMessageMiddleware());
 
         $this->route = $this->router->ws('/rt', static function (WsRoute $rt): void {
@@ -71,6 +75,10 @@ final class AsOfTest extends TestCase
         $this->router->ws('/shut', static function (WsRoute $rt): void {
             $rt->asOf('blog.posts', [RecordsAsOf::class, 'posts']);
         })->door(SignedInDoor::class)->middleware(RefusingMessageMiddleware::class);
+        $this->router->ws('/narrowed', static function (WsRoute $rt): void {
+            $rt->asOf('blog.posts', [RecordsAsOf::class, 'posts']);
+            $rt->asOf('blog.comments', [RecordsAsOf::class, 'comments']);
+        })->door(SignedInDoor::class)->middleware(NarrowingMessageMiddleware::class);
         $this->router->ws('/plain', static function (): void {})->door(SignedInDoor::class);
 
         $this->open(1);
@@ -130,6 +138,23 @@ final class AsOfTest extends TestCase
 
         self::assertArrayHasKey('errors', $this->lastAck(4));
         self::assertSame([], $this->records->asked);
+    }
+
+    #[Test]
+    public function onlyWhatTheMiddlewareLetsThroughIsAsked(): void
+    {
+        $this->open(5, '/narrowed');
+        $this->narrowing->instead = ['blog.posts' => ['theirs']];
+        $this->ask(5, ['blog.posts' => ['asked'], 'blog.comments' => []]);
+
+        self::assertSame(['blog.posts'], array_keys((array) ($this->lastAck(5)['result'] ?? [])));
+        self::assertSame([['theirs']], array_map(static fn($message): mixed => $message->data, $this->records->asked));
+
+        $this->narrowing->instead = null;
+        $this->ask(5, ['blog.posts' => ['asked']]);
+
+        self::assertSame([], $this->lastAck(5)['result'] ?? null);
+        self::assertCount(1, $this->records->asked);
     }
 
     #[Test]

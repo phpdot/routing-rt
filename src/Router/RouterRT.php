@@ -402,9 +402,8 @@ final class RouterRT extends Router implements SseHandlerInterface
 
         try {
             $identity = $socket->identity() ?? new SocketIdentity(self::GUEST);
-            $asked = array_intersect_key($route->getAsOf(), $data);
             $message = new SocketMessage(event: WsRoute::AS_OF, data: $data, socket: $socket, params: $params, identity: $identity, answers: true);
-            $result = $asked === [] ? [] : $this->acting($identity, fn(): mixed => $this->through($route, $message, fn(SocketMessage $message): mixed => $this->records($asked, $data, $message)));
+            $result = array_intersect_key($route->getAsOf(), $data) === [] ? [] : $this->acting($identity, fn(): mixed => $this->through($route, $message, fn(SocketMessage $message): mixed => $this->records($route, $message)));
 
             $this->answer($socket, $ack, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);
 
@@ -566,18 +565,16 @@ final class RouterRT extends Router implements SseHandlerInterface
 
     /**
      * Each collection's records from its own method, which is given its part of the question alone; the first ErrorBag
-     * ends it.
-     *
-     * @param array<string, WsEvent> $asked The methods of the collections the page asked about
-     * @param array<array-key, mixed> $data The question
+     * ends it. The question is the one the middleware let through: what it took out or changed stays so.
      *
      * @return array<string, mixed>|ErrorBag
      */
-    private function records(array $asked, array $data, SocketMessage $message): array|ErrorBag
+    private function records(WsRoute $route, SocketMessage $message): array|ErrorBag
     {
+        $data = is_array($message->data) ? $message->data : [];
         $records = [];
 
-        foreach ($asked as $collection => $event) {
+        foreach (array_intersect_key($route->getAsOf(), $data) as $collection => $event) {
             $result = $this->call($event->class, $event->method, new SocketMessage(event: $event->name, data: $data[$collection], socket: $message->socket, params: $message->params, identity: $message->identity, answers: true));
 
             if ($result instanceof ErrorBag) {
