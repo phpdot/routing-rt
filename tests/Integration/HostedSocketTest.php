@@ -37,7 +37,7 @@ final class HostedSocketTest extends TestCase
     {
         $container = new StubContainer();
         $sender = new FakeSender();
-        $this->hub = new Hub(new TableAdapter($sender), $sender);
+        $this->hub = new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender);
         $this->router = new RouterRT($container, new ResponseFactory(), $this->hub);
         $this->router->setBaseUrl('https://net5.example');
         $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);

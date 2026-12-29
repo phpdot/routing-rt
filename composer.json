@@ -18,11 +18,11 @@
     ],
     "require": {
         "php": ">=8.5",
-        "phpdot/contracts": "^0.7",
-        "phpdot/error": "^0.7",
-        "phpdot/realtime": "^0.7",
-        "phpdot/routing": "^0.7",
-        "phpdot/server": "^0.7",
+        "phpdot/contracts": "^0.8",
+        "phpdot/error": "^0.8",
+        "phpdot/realtime": "^0.8",
+        "phpdot/routing": "^0.8",
+        "phpdot/server": "^0.8",
         "psr/container": "^2.0",
         "psr/http-factory": "^1.0",
         "psr/http-message": "^2.0",
@@ -30,20 +30,21 @@
         "psr/http-server-middleware": "^1.0"
     },
     "require-dev": {
+        "ext-msgpack": "*",
         "friendsofphp/php-cs-fixer": "^3.94",
-        "phpdot/config": "^0.7",
-        "phpdot/container": "^0.7",
-        "phpdot/crypto": "^0.7",
-        "phpdot/http": "^0.7",
-        "phpdot/iam": "^0.7",
-        "phpdot/logs": "^0.7",
-        "phpdot/package": "^0.7",
-        "phpdot/redis": "^0.7",
+        "nyholm/psr7": "^1.8",
+        "phpdot/config": "^0.8",
+        "phpdot/container": "^0.8",
+        "phpdot/crypto": "^0.8",
+        "phpdot/http": "^0.8",
+        "phpdot/iam": "^0.8",
+        "phpdot/logs": "^0.8",
+        "phpdot/package": "^0.8",
+        "phpdot/redis": "^0.8",
         "phpstan/phpstan": "^2.0",
         "phpstan/phpstan-strict-rules": "^2.0",
         "phpunit/phpunit": "^13.0",
-        "swoole/ide-helper": "^6.0",
-        "ext-msgpack": "*"
+        "swoole/ide-helper": "^6.0"
     },
     "suggest": {
         "ext-swoole": "Lets a frame or close wait for a WebSocket open that is still being decided (the open gate); without coroutines nothing can arrive meanwhile.",
@@ -69,6 +70,11 @@
             "@analyse",
             "@cs-check"
         ]
+    },
+    "extra": {
+        "branch-alias": {
+            "dev-main": "0.8.x-dev"
+        }
     },
     "config": {
         "sort-packages": true

@@ -43,7 +43,7 @@ final class RTTest extends TestCase
     {
         $this->container = new StubContainer();
         $this->sender = new FakeSender();
-        $this->hub = new Hub(new TableAdapter($this->sender), $this->sender);
+        $this->hub = new Hub(new TableAdapter($this->sender, 64, 64, maxDepartures: 64), $this->sender);
         $this->rt = new RouterRT($this->container, new ResponseFactory(), $this->hub);
         $this->rt->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
     }

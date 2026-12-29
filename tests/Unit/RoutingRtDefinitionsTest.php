@@ -36,7 +36,7 @@ use ReflectionClass;
 
 final class RoutingRtDefinitionsTest extends TestCase
 {
-    private const string ROUTES = __DIR__ . '/../../../routing/tests/Stubs/More';
+    private const string ROUTES = __DIR__ . '/../Stubs/Routes';
 
     private string $dir;
 
@@ -125,7 +125,7 @@ final class RoutingRtDefinitionsTest extends TestCase
                 ...($installed ? RoutingRtDefinitions::definitions($config, $manifest) : []),
                 ResponseFactoryInterface::class => new ResponseFactory(),
                 RequestHandlerInterface::class => $pipeline,
-                Hub::class => new Hub(new TableAdapter($sender), $sender),
+                Hub::class => new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender),
             ])
             ->build();
     }

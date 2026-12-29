@@ -47,7 +47,7 @@ final class MsgpackLineTest extends TestCase
         $this->sockets = new FakeSender();
         $sender = new ProcessSender(new Wire('msgpack'));
         $sender->reach($this->sockets);
-        $this->hub = new Hub(new TableAdapter($sender), $sender, new Wire('msgpack'));
+        $this->hub = new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender, new Wire('msgpack'));
         $this->router = new RouterRT($container, new ResponseFactory(), $this->hub);
         $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $this->posts = new PostsSocket();

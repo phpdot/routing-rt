@@ -43,7 +43,7 @@ final class OpenRaceTest extends TestCase
     {
         $sender = new FakeSender();
         $this->container = new StubContainer();
-        $this->hub = new Hub(new TableAdapter($sender), $sender);
+        $this->hub = new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender);
         $this->router = new RouterRT($this->container, new ResponseFactory(), $this->hub);
         $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $this->chat = new PostsSocket();

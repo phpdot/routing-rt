@@ -53,7 +53,7 @@ final class SocketActorTest extends TestCase
     {
         $container = new StubContainer();
         $this->sender = new FakeSender();
-        $this->hub = new Hub(new TableAdapter($this->sender), $this->sender);
+        $this->hub = new Hub(new TableAdapter($this->sender, 64, 64, maxDepartures: 64), $this->sender);
         $this->router = new RouterRT($container, new ResponseFactory(), $this->hub);
         $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $this->context = new IdentityContext(new CoroutineContexts());

@@ -108,7 +108,7 @@ final class SameOriginTest extends TestCase
     private function router(): RouterRT
     {
         $sender = new FakeSender();
-        $router = new RouterRT(new StubContainer(), new ResponseFactory(), new Hub(new TableAdapter($sender), $sender));
+        $router = new RouterRT(new StubContainer(), new ResponseFactory(), new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender));
         $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 
         return $router;
@@ -121,6 +121,6 @@ final class SameOriginTest extends TestCase
     {
         $sender = new FakeSender();
 
-        return new Socket(1, new ServerRequest('GET', '/rt', $headers), new Hub(new TableAdapter($sender), $sender));
+        return new Socket(1, new ServerRequest('GET', '/rt', $headers), new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender));
     }
 }

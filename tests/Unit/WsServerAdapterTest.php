@@ -33,7 +33,7 @@ final class WsServerAdapterTest extends TestCase
     public function anHttpRequestGoesThroughTheApplicationsHandlerNotStraightToTheRouter(): void
     {
         $sender = new FakeSender();
-        $hub = new Hub(new TableAdapter($sender), $sender);
+        $hub = new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender);
         $router = new RouterRT(new StubContainer(), new ResponseFactory(), $hub);
         $router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
         $router->get('/page', static fn(): ResponseInterface => new ResponseFactory()->createResponse(200));

@@ -44,7 +44,7 @@ final class SignedOutDoorTest extends TestCase
         $sender = new FakeSender();
         $container = new StubContainer();
         $this->tracer = new RecordingTracer();
-        $this->hub = new Hub(new TableAdapter($sender), $sender);
+        $this->hub = new Hub(new TableAdapter($sender, 64, 64, maxDepartures: 64), $sender);
         $this->router = new RouterRT($container, new ResponseFactory(), $this->hub);
         $this->router->wsErrors(eventUnknown: AppErrors::EVENT_UNKNOWN, failed: AppErrors::FAILED);
 
