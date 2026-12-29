@@ -24,6 +24,7 @@ use PHPdot\Routing\RouterRT\Tests\Stubs\FakeSender;
 use PHPdot\Routing\RouterRT\Tests\Stubs\PostsSocket;
 use PHPdot\Routing\RouterRT\Tests\Stubs\RecordingMessageMiddleware;
 use PHPdot\Routing\RouterRT\Tests\Stubs\RecordsAsOf;
+use PHPdot\Routing\RouterRT\Tests\Stubs\RefusingMessageMiddleware;
 use PHPdot\Routing\RouterRT\Tests\Stubs\SignedInDoor;
 use PHPdot\Routing\RouterRT\Tests\Stubs\StubContainer;
 use PHPUnit\Framework\Attributes\Test;
@@ -57,6 +58,7 @@ final class AsOfTest extends TestCase
         $this->container->set(RecordsAsOf::class, $this->records);
         $this->container->set(SignedInDoor::class, new SignedInDoor());
         $this->container->set(RecordingMessageMiddleware::class, $this->middleware);
+        $this->container->set(RefusingMessageMiddleware::class, new RefusingMessageMiddleware());
 
         $this->route = $this->router->ws('/rt', static function (WsRoute $rt): void {
             $rt->asOf('blog.posts', [RecordsAsOf::class, 'posts']);
@@ -66,6 +68,9 @@ final class AsOfTest extends TestCase
             $rt->asOf('blog.posts', [RecordsAsOf::class, 'posts']);
             $rt->asOf('blog.notes', [RecordsAsOf::class, 'refused']);
         })->door(SignedInDoor::class);
+        $this->router->ws('/shut', static function (WsRoute $rt): void {
+            $rt->asOf('blog.posts', [RecordsAsOf::class, 'posts']);
+        })->door(SignedInDoor::class)->middleware(RefusingMessageMiddleware::class);
         $this->router->ws('/plain', static function (): void {})->door(SignedInDoor::class);
 
         $this->open(1);
@@ -100,11 +105,31 @@ final class AsOfTest extends TestCase
     }
 
     #[Test]
-    public function eachPartRunsThroughTheRoutesMessageMiddleware(): void
+    public function theQuestionRunsOnceThroughTheRoutesMessageMiddlewareHoweverManyItNames(): void
     {
         $this->ask(1, ['blog.posts' => [], 'blog.comments' => []]);
 
-        self::assertSame(['before:live.as_of', 'after:live.as_of', 'before:live.as_of', 'after:live.as_of'], $this->middleware->order);
+        self::assertSame(['before:live.as_of', 'after:live.as_of'], $this->middleware->order);
+        self::assertCount(2, $this->records->asked);
+    }
+
+    #[Test]
+    public function aQuestionThatNamesNoneOfTheRoutesCollectionsIsAnsweredWithNothingAndAsksNobody(): void
+    {
+        $this->ask(1, ['shop.orders' => []]);
+
+        self::assertSame([], $this->lastAck(1)['result'] ?? null);
+        self::assertSame([], $this->middleware->order);
+    }
+
+    #[Test]
+    public function whatTheMiddlewareRefusesIsTheWholeAnswer(): void
+    {
+        $this->open(4, '/shut');
+        $this->ask(4, ['blog.posts' => []]);
+
+        self::assertArrayHasKey('errors', $this->lastAck(4));
+        self::assertSame([], $this->records->asked);
     }
 
     #[Test]

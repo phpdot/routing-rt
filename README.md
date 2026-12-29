@@ -159,9 +159,10 @@ provider holds every route of what it serves.
 
 A page that holds records asks, once it is `ready`, which of them changed since the version it
 has: one message, `live.as_of`, whose data maps each collection to its part of the question.
-Each collection's part goes to the method its module registered, through the route's message
-middleware and as the socket's actor; the answer maps each collection to what its method
-returned. A collection no method answers for is left out; one method's `ErrorBag` answers the
+Each collection's part goes to the method its module registered, as the socket's actor; the answer
+maps each collection to what its method returned. It is one message, so the route's message
+middleware runs once for the whole question, whose data it is given, however many collections it
+names: what a middleware looks up of who is asking is looked up once. A collection no method answers for is left out; one method's `ErrorBag` answers the
 whole question.
 
 ```php

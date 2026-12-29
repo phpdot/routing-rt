@@ -385,7 +385,8 @@ final class RouterRT extends Router implements SseHandlerInterface
     /**
      * Answers the as-of question: each collection the route has a method for, and the page asked about, gets its
      * part of the question; the answer holds each one's records, by collection. A collection nobody answers for is
-     * left out; one method's ErrorBag answers the whole question.
+     * left out; one method's ErrorBag answers the whole question. It is one message, so the route's middleware runs
+     * once for all of it, as for any other: what a door looks up of the asker is looked up once.
      *
      * @param array<string, int|string> $params
      *
@@ -401,26 +402,11 @@ final class RouterRT extends Router implements SseHandlerInterface
 
         try {
             $identity = $socket->identity() ?? new SocketIdentity(self::GUEST);
-            $records = [];
+            $asked = array_intersect_key($route->getAsOf(), $data);
+            $message = new SocketMessage(event: WsRoute::AS_OF, data: $data, socket: $socket, params: $params, identity: $identity, answers: true);
+            $result = $asked === [] ? [] : $this->acting($identity, fn(): mixed => $this->through($route, $message, fn(SocketMessage $message): mixed => $this->records($asked, $data, $message)));
 
-            foreach ($route->getAsOf() as $collection => $event) {
-                if (!array_key_exists($collection, $data)) {
-                    continue;
-                }
-
-                $message = new SocketMessage(event: $event->name, data: $data[$collection], socket: $socket, params: $params, identity: $identity, answers: true);
-                $result = $this->acting($identity, fn(): mixed => $this->throughMiddleware($route, $event, $message));
-
-                if ($result instanceof ErrorBag) {
-                    $this->answer($socket, $ack, ['errors' => $result->toArray()]);
-
-                    return true;
-                }
-
-                $records[$collection] = $result;
-            }
-
-            $this->answer($socket, $ack, ['result' => $records]);
+            $this->answer($socket, $ack, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);
 
             return true;
         } catch (Throwable $failure) {
@@ -459,7 +445,7 @@ final class RouterRT extends Router implements SseHandlerInterface
                 identity: $socket->identity() ?? new SocketIdentity(self::GUEST),
                 answers: $event->answers(),
             );
-            $result = $this->acting($message->identity, fn(): mixed => $this->throughMiddleware($route, $event, $message));
+            $result = $this->acting($message->identity, fn(): mixed => $this->through($route, $message, fn(SocketMessage $message): mixed => $this->call($event->class, $event->method, $message)));
 
             $this->answer($socket, $answers, $result instanceof ErrorBag ? ['errors' => $result->toArray()] : ['result' => $result]);
 
@@ -578,9 +564,40 @@ final class RouterRT extends Router implements SseHandlerInterface
         }
     }
 
-    private function throughMiddleware(WsRoute $route, WsEvent $event, SocketMessage $message): mixed
+    /**
+     * Each collection's records from its own method, which is given its part of the question alone; the first ErrorBag
+     * ends it.
+     *
+     * @param array<string, WsEvent> $asked The methods of the collections the page asked about
+     * @param array<array-key, mixed> $data The question
+     *
+     * @return array<string, mixed>|ErrorBag
+     */
+    private function records(array $asked, array $data, SocketMessage $message): array|ErrorBag
     {
-        $chain = fn(SocketMessage $message): mixed => $this->call($event->class, $event->method, $message);
+        $records = [];
+
+        foreach ($asked as $collection => $event) {
+            $result = $this->call($event->class, $event->method, new SocketMessage(event: $event->name, data: $data[$collection], socket: $message->socket, params: $message->params, identity: $message->identity, answers: true));
+
+            if ($result instanceof ErrorBag) {
+                return $result;
+            }
+
+            $records[$collection] = $result;
+        }
+
+        return $records;
+    }
+
+    /**
+     * The route's message middleware in their order, then the work.
+     *
+     * @param Closure(SocketMessage): mixed $work
+     */
+    private function through(WsRoute $route, SocketMessage $message, Closure $work): mixed
+    {
+        $chain = $work;
 
         foreach (array_reverse($route->getMiddlewares()) as $middlewareClass) {
             $middleware = $this->container->get($middlewareClass);
