@@ -104,8 +104,11 @@ final readonly class SignedIn implements DoorInterface
 - A door that finds nobody signed in throws what an HTTP request would answer 401 with (an
   exception whose `getStatusCode()` is 401, such as phpdot/iam's `NotSignedIn`): the socket is
   closed with **4401**, final too, so the page asks its reader to sign in again. It is logged as
-  `realtime.refused` with the reason `not_signed_in`. Any other exception refuses with 4403 and
-  is logged as `realtime.door_failed`. The transport asks `refusedWith($fd)` for the code.
+  `realtime.refused` with the reason `not_signed_in`.
+- A door that fails, thrown from or not even built (a database connection waited for in vain),
+  lets nobody in, but it refused nobody either: the socket is closed with **1011**, the page
+  tries again, and it is logged as `realtime.door_failed`. The transport asks
+  `refusedWith($fd)` for the code.
 - An admitted socket is sent `ready`.
 - Frames that arrive while the doors are still deciding wait for the decision; nothing is
   handled for a socket no door has admitted.

@@ -27,6 +27,7 @@ use PHPdot\Routing\RouterRT\Tests\Stubs\SignedInDoor;
 use PHPdot\Routing\RouterRT\Tests\Stubs\SignedOutDoor;
 use PHPdot\Routing\RouterRT\Tests\Stubs\StubContainer;
 use PHPdot\Routing\RouterRT\Tests\Stubs\ThrowingDoor;
+use PHPdot\Routing\RouterRT\Tests\Stubs\UnbuildableDoor;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -55,6 +56,7 @@ final class SignedOutDoorTest extends TestCase
 
         $this->router->ws('/signed-out', static function (): void {})->door(SignedInDoor::class, SignedOutDoor::class);
         $this->router->ws('/broken', static function (): void {})->door(ThrowingDoor::class);
+        $this->router->ws('/unbuildable', static function (): void {})->door(SignedInDoor::class, UnbuildableDoor::class);
         $this->router->ws('/closed', static function (): void {})->door(RefusingDoor::class);
         $this->router->ws('/open', static function (): void {})->door(SignedInDoor::class);
     }
@@ -79,9 +81,28 @@ final class SignedOutDoorTest extends TestCase
     #[Test]
     public function everyOtherRefusalStays4403(): void
     {
-        self::assertSame([[4403, 'refused']], $this->open(4, '/broken'));
         self::assertSame([[4403, 'refused']], $this->open(5, '/closed'));
         self::assertSame([[4403, 'refused']], $this->open(6, '/nowhere'));
+    }
+
+    #[Test]
+    public function aDoorThatFailedLetsNobodyInAndThePageMayTryAgain(): void
+    {
+        self::assertSame([[1011, 'failed']], $this->open(4, '/broken'));
+        self::assertNull($this->hub->socket(4));
+        self::assertSame(['realtime.door_failed', 'realtime.refused'], array_column($this->tracer->logs, 'message'));
+    }
+
+    /**
+     * As one whose database connection was waited for in vain: it fails before it can be asked anything.
+     */
+    #[Test]
+    public function aDoorThatCannotBeBuiltFailsAsOneThatThrows(): void
+    {
+        self::assertSame([[1011, 'failed']], $this->open(4, '/unbuildable'));
+        self::assertNull($this->hub->socket(4));
+        self::assertSame([], $this->hub->adapter()->roomsOf(4), 'what the door before it gave goes too');
+        self::assertSame(['realtime.door_failed', 'realtime.refused'], array_column($this->tracer->logs, 'message'));
     }
 
     #[Test]

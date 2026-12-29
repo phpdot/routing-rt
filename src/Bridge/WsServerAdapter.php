@@ -26,8 +26,8 @@ declare(strict_types=1);
  *     first (the asymmetric handshake — close mirrors it by letting
  *     dispatchWsClose clean the Hub up itself). A refused socket is closed
  *     with the code the router gives — 4401 when nobody is signed in, 4403
- *     otherwise; both final, the page must not reconnect — and dropped
- *     from the Hub.
+ *     when a door says no; both final, the page must not reconnect; 1011
+ *     when a door failed, and the page tries again — and dropped from the Hub.
  *   - MESSAGE calls Hub::touch(): RouterRT never refreshes the Hub's
  *     liveness clock, and without this a continuously chatty client is
  *     reaped as idle.
@@ -90,7 +90,11 @@ final readonly class WsServerAdapter implements WebSocketHandlerInterface, Reque
         } finally {
             if (!$admitted) {
                 $code = $this->router->refusedWith($fd);
-                $close($code, $code === RouterRT::SIGNED_OUT ? 'signed out' : 'refused');
+                $close($code, match ($code) {
+                    RouterRT::SIGNED_OUT => 'signed out',
+                    RouterRT::FAILED => 'failed',
+                    default => 'refused',
+                });
             }
         }
     }

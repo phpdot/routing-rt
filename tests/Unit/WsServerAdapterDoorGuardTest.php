@@ -29,7 +29,7 @@ use PHPUnit\Framework\TestCase;
 final class WsServerAdapterDoorGuardTest extends TestCase
 {
     #[Test]
-    public function aSocketWhoseOpenBreaksIsClosedAsRefusedAndLeftInNoRoom(): void
+    public function aSocketWhoseOpenBreaksIsClosedAsFailedAndLeftInNoRoom(): void
     {
         $sender = new FakeSender();
         $hub = new Hub(new TableAdapter($sender), $sender);
@@ -53,7 +53,7 @@ final class WsServerAdapterDoorGuardTest extends TestCase
             );
             self::fail('A misconfigured door was accepted.');
         } catch (RoutingException) {
-            self::assertSame([[4403, 'refused']], $closed);
+            self::assertSame([[1011, 'failed']], $closed);
             self::assertNull($hub->socket(5));
             self::assertSame([], $hub->adapter()->roomsOf(5));
         }

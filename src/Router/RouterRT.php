@@ -77,6 +77,11 @@ final class RouterRT extends Router implements SseHandlerInterface
     public const int SIGNED_OUT = 4401;
 
     /**
+     * The close code of a socket whose door failed and so never answered: nobody was refused, and the page tries again.
+     */
+    public const int FAILED = 1011;
+
+    /**
      * The actor of a socket no door identified.
      */
     public const string GUEST = 'guest';
@@ -192,7 +197,8 @@ final class RouterRT extends Router implements SseHandlerInterface
      * route must let it through. An admitted socket is told `ready`. A refused one is logged with
      * the reason and dropped from the hub — whatever rooms or identity an earlier door gave it go
      * with it — and must be closed by the caller with the code {@see self::refusedWith()} gives. A
-     * door that throws refuses; one that throws an exception answering 401 refuses as SIGNED_OUT.
+     * door that throws, or that cannot be built, lets nobody in and answers FAILED; one that throws an exception
+     * answering 401 refuses as SIGNED_OUT.
      *
      * Call Hub::handleOpen($fd, $request) first — the socket must exist.
      *
@@ -212,6 +218,10 @@ final class RouterRT extends Router implements SseHandlerInterface
             $traceparent = $request->getHeaderLine('traceparent');
 
             return $admitted = $this->traced('socket open', $traceparent === '' ? null : $traceparent, fn(): bool => $this->open($fd, $request));
+        } catch (Throwable $failure) {
+            $this->refusals[$fd] = self::FAILED;
+
+            throw $failure;
         } finally {
             if (!$admitted && $socket !== null && $this->hub->socket($fd) === $socket) {
                 $this->hub->handleClose($fd);
@@ -222,8 +232,8 @@ final class RouterRT extends Router implements SseHandlerInterface
     }
 
     /**
-     * The close code for a socket dispatchWsOpen() did not admit: SIGNED_OUT when a door found nobody signed in,
-     * REFUSED otherwise. Asked once, by whoever closes the socket.
+     * The close code for a socket dispatchWsOpen() did not admit: SIGNED_OUT when a door found nobody signed in, FAILED
+     * when one failed, REFUSED otherwise. Asked once, by whoever closes the socket.
      *
      * @param int $fd
      *
@@ -255,14 +265,13 @@ final class RouterRT extends Router implements SseHandlerInterface
         $params = $this->normaliseParams($match->getParameters());
 
         foreach ($route->getDoors() as $doorClass) {
-            $door = $this->container->get($doorClass);
-
-            if (!$door instanceof DoorInterface) {
-                throw new RoutingException("'{$doorClass}' must implement " . DoorInterface::class);
-            }
-
+            /**
+             * Building a door may wait for what it asks with, a database connection, and wait in vain: that is a door
+             * that failed as much as one that throws when asked.
+             */
             try {
-                $reason = $door->refusal($socket, $params);
+                $door = $this->container->get($doorClass);
+                $reason = $door instanceof DoorInterface ? $door->refusal($socket, $params) : null;
             } catch (Throwable $failure) {
                 if (self::signedOut($failure)) {
                     $this->refusals[$fd] = self::SIGNED_OUT;
@@ -276,7 +285,13 @@ final class RouterRT extends Router implements SseHandlerInterface
                     'message' => $failure->getMessage(),
                 ]);
 
+                $this->refusals[$fd] = self::FAILED;
+                $door = null;
                 $reason = 'door_failed';
+            }
+
+            if ($door !== null && !$door instanceof DoorInterface) {
+                throw new RoutingException("'{$doorClass}' must implement " . DoorInterface::class);
             }
 
             if ($reason !== null) {
