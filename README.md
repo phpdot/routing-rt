@@ -20,11 +20,11 @@ SSE streams through an `SSEWriter`.
 | Requirement | Constraint |
 |---|---|
 | PHP | `>= 8.5` |
-| `phpdot/contracts` | `^0.8` |
-| `phpdot/error` | `^0.8` |
-| `phpdot/realtime` | `^0.8` |
-| `phpdot/routing` | `^0.8` |
-| `phpdot/server` | `^0.8` |
+| `phpdot/contracts` | `^0.9` |
+| `phpdot/error` | `^0.9` |
+| `phpdot/realtime` | `^0.9` |
+| `phpdot/routing` | `^0.9` |
+| `phpdot/server` | `^0.9` |
 | `psr/container` | `^2.0` |
 | `psr/http-factory` | `^1.0` |
 | `psr/http-message` | `^2.0` |
